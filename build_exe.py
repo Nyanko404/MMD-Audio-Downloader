@@ -4,7 +4,6 @@ Packages the complete standalone Windows portable distribution with bundled
 FFmpeg, ffprobe, yt-dlp, and assets.
 """
 
-import os
 import shutil
 import subprocess
 import sys
@@ -22,7 +21,6 @@ if sys.stdout.encoding.lower() != "utf-8":
 def build():
     root_dir = Path(__file__).resolve().parent
     dist_dir = root_dir / "dist"
-    build_dir = root_dir / "build"
     app_name = "MMD_Audio_Downloader"
 
     print("==================================================")
@@ -61,6 +59,7 @@ def build():
         "--hidden-import=PySide6.QtCore",
         "--hidden-import=PySide6.QtWidgets",
         "--hidden-import=PySide6.QtGui",
+        "--hidden-import=PySide6.QtSvg",
         "--hidden-import=PySide6.QtMultimedia",
         "--hidden-import=yt_dlp",
         "--hidden-import=yt_dlp.extractor",

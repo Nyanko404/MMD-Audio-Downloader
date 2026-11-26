@@ -10,16 +10,16 @@ import threading
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import QObject, Signal
 
 from core.downloader_engine import DownloaderEngine
-from core.ffmpeg_engine import FFmpegEngine, MMDVerificationResult
-from core.utils import format_bytes, format_speed, format_time, get_unique_filename, sanitize_filename
+from core.ffmpeg_engine import FFmpegEngine
+from core.utils import format_speed, format_time, get_unique_filename, sanitize_filename
 
 
 class TaskStatus(str, Enum):
@@ -48,9 +48,13 @@ class TaskItem:
 
     # Advanced options
     audio_quality: str = "best"
+    audio_codec: str = ""
     video_quality: str = "best"
+    video_codec: str = "h264"
     sample_rate: int = 44100
     channels: int = 2
+    bit_depth: int = 16
+    flac_level: int = 5
     volume_gain_db: float = 0.0
     trim_start: Optional[float] = None
     trim_end: Optional[float] = None
@@ -85,6 +89,27 @@ class TaskItem:
 
     def is_cancelled(self) -> bool:
         return self._is_cancelled
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "task_id": self.task_id,
+            "task_type": self.task_type.value,
+            "title": self.title,
+            "source": self.source,
+            "target_format": self.target_format,
+            "mode": self.mode,
+            "output_dir": self.output_dir,
+            "output_file": self.output_file,
+            "status": self.status.value,
+            "progress": self.progress,
+            "message": self.message,
+            "error_message": self.error_message,
+            "created_at": self.created_at,
+            "finished_at": self.finished_at,
+            "is_mmd_valid": self.is_mmd_valid,
+            "verification_msg": self.verification_msg,
+            "media_details": self.media_details,
+        }
 
 
 class TaskManagerSignals(QObject):
@@ -149,9 +174,13 @@ class TaskManager:
         mode: str = "mmd_wav",
         target_format: str = "WAV",
         audio_quality: str = "best",
+        audio_codec: str = "",
         video_quality: str = "best",
+        video_codec: str = "h264",
         sample_rate: int = 44100,
         channels: int = 2,
+        bit_depth: int = 16,
+        flac_level: int = 5,
         volume_gain_db: float = 0.0,
         trim_start: Optional[float] = None,
         trim_end: Optional[float] = None,
@@ -168,9 +197,13 @@ class TaskManager:
             mode=mode,
             output_dir=output_dir,
             audio_quality=audio_quality,
+            audio_codec=audio_codec,
             video_quality=video_quality,
+            video_codec=video_codec,
             sample_rate=sample_rate,
             channels=channels,
+            bit_depth=bit_depth,
+            flac_level=flac_level,
             volume_gain_db=volume_gain_db,
             trim_start=trim_start,
             trim_end=trim_end,
@@ -192,8 +225,12 @@ class TaskManager:
         mode: str = "mmd_wav",
         target_format: str = "WAV",
         audio_quality: str = "best",
+        audio_codec: str = "",
+        video_codec: str = "h264",
         sample_rate: int = 44100,
         channels: int = 2,
+        bit_depth: int = 16,
+        flac_level: int = 5,
         volume_gain_db: float = 0.0,
         trim_start: Optional[float] = None,
         trim_end: Optional[float] = None,
@@ -210,8 +247,12 @@ class TaskManager:
             mode=mode,
             output_dir=output_dir,
             audio_quality=audio_quality,
+            audio_codec=audio_codec,
+            video_codec=video_codec,
             sample_rate=sample_rate,
             channels=channels,
+            bit_depth=bit_depth,
+            flac_level=flac_level,
             volume_gain_db=volume_gain_db,
             trim_start=trim_start,
             trim_end=trim_end,
@@ -225,6 +266,9 @@ class TaskManager:
         self.signals.task_added.emit(task_id)
         self._submit_task(item)
         return item
+
+    # Backward-compatible alias used by batch converter
+    add_conversion_task = add_convert_task
 
     def _submit_task(self, item: TaskItem) -> None:
         future = self.executor.submit(self._run_task_worker, item)
@@ -315,11 +359,15 @@ class TaskManager:
             mode=item.mode,
             target_format=item.target_format,
             audio_quality=item.audio_quality,
+            audio_codec=item.audio_codec,
             video_quality=item.video_quality,
+            video_codec=item.video_codec,
             progress_callback=on_progress,
             cancel_check=item.is_cancelled,
             sample_rate=item.sample_rate,
             channels=item.channels,
+            bit_depth=item.bit_depth,
+            flac_level=item.flac_level,
             volume_gain_db=item.volume_gain_db,
             trim_start=item.trim_start,
             trim_end=item.trim_end,
@@ -352,7 +400,7 @@ class TaskManager:
 
         title_clean = sanitize_filename(input_file.stem)
 
-        if item.mode == "mmd_wav" or item.target_format.upper() == "WAV":
+        if item.mode == "mmd_wav":
             target_path = get_unique_filename(output_dir / f"{title_clean}.wav")
             item.message = "正在進行 MMD WAV 轉檔..."
             self.signals.task_updated.emit(item.task_id)
@@ -379,7 +427,10 @@ class TaskManager:
             if not verification.is_valid:
                 raise RuntimeError(f"MMD WAV 驗證未通過: {verification.message}")
         else:
-            ext = item.target_format.lower()
+            if item.target_format.upper() == "M4A" and (item.audio_codec or "").lower() in ("mp4", "mp4_audio"):
+                ext = "mp4"
+            else:
+                ext = item.target_format.lower()
             target_path = get_unique_filename(output_dir / f"{title_clean}.{ext}")
             item.message = f"正在轉檔為 {item.target_format}..."
             self.signals.task_updated.emit(item.task_id)
@@ -389,8 +440,14 @@ class TaskManager:
                 output_path=target_path,
                 target_format=item.target_format,
                 quality=item.audio_quality,
+                audio_codec=item.audio_codec or None,
                 progress_callback=on_progress,
-                cancel_check=item.is_cancelled
+                cancel_check=item.is_cancelled,
+                video_codec=item.video_codec,
+                sample_rate=item.sample_rate if item.target_format.upper() in ("WAV", "FLAC") else None,
+                channels=item.channels,
+                bit_depth=item.bit_depth,
+                flac_level=item.flac_level
             )
             item.output_file = str(target_path)
 
@@ -439,6 +496,10 @@ class TaskManager:
         self.signals.queue_cleared.emit()
         self._save_history()
 
+    def get_task(self, task_id: str) -> Optional[TaskItem]:
+        with self._lock:
+            return self.tasks.get(task_id)
+
     def get_all_tasks(self) -> List[TaskItem]:
         with self._lock:
             return list(self.tasks.values())
@@ -461,6 +522,8 @@ class TaskManager:
                     source=r.get("source", ""),
                     target_format=r.get("target_format", "WAV"),
                     mode=r.get("mode", "mmd_wav"),
+                    audio_codec=r.get("audio_codec", ""),
+                    video_codec=r.get("video_codec", "h264"),
                     output_dir=r.get("output_dir", ""),
                     output_file=r.get("output_file", ""),
                     status=TaskStatus.COMPLETED if status_str == TaskStatus.COMPLETED.value else TaskStatus.FAILED,
@@ -489,6 +552,8 @@ class TaskManager:
                             "source": t.source,
                             "target_format": t.target_format,
                             "mode": t.mode,
+                            "audio_codec": t.audio_codec,
+                            "video_codec": t.video_codec,
                             "output_dir": t.output_dir,
                             "output_file": t.output_file,
                             "status": t.status.value,

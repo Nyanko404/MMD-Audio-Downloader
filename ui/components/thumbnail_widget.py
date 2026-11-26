@@ -1,28 +1,28 @@
 """
 Thread-safe, Cached Video Thumbnail Widget for MMD Audio Downloader.
-Displays media thumbnails with rounded corners, aspect-ratio preservation,
-loading state, error recovery, and hotlinking-safe background fetching.
+Displays media thumbnails with crisp corners, aspect-ratio preservation,
+duration overlay badge, loading state, and theme-aware vector icons.
 """
 
-from pathlib import Path
 from typing import Dict, Optional
-from PySide6.QtCore import QPointF, QRectF, Qt, QThread, Signal
-from PySide6.QtGui import QBitmap, QColor, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QRectF, Qt, QThread, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
-    QWidget,
 )
+
+from ui.icons import render_svg_pixmap
+from ui.theme import ThemeManager, get_display_font_family
 
 
 class ThumbnailFetchWorker(QThread):
     """Background worker to download thumbnail image bytes safely without blocking GUI."""
 
-    success = Signal(QImage, str)  # image, request_url
-    failed = Signal(str, str)      # error_msg, request_url
+    success = Signal(QImage, str)
+    failed = Signal(str, str)
 
     def __init__(self, url: str):
         super().__init__()
@@ -58,8 +58,7 @@ class ThumbnailFetchWorker(QThread):
                 if img.loadFromData(resp.content):
                     self.success.emit(img, self.url)
                     return
-                else:
-                    self.failed.emit("無法解碼圖片資料", self.url)
+                self.failed.emit("無法解碼圖片資料", self.url)
             else:
                 self.failed.emit(f"HTTP 回應碼: {resp.status_code}", self.url)
 
@@ -69,11 +68,11 @@ class ThumbnailFetchWorker(QThread):
 
 
 class ThumbnailWidget(QFrame):
-    """Visual widget displaying video thumbnail with rounded corners and loading states."""
+    """Visual widget displaying video thumbnail with clean corners and loading states."""
 
     _cache: Dict[str, QPixmap] = {}
 
-    def __init__(self, width: int = 220, height: int = 124, parent=None):
+    def __init__(self, width: int = 192, height: int = 108, parent=None):
         super().__init__(parent)
         self.setFixedSize(width, height)
         self.target_w = width
@@ -82,8 +81,10 @@ class ThumbnailWidget(QFrame):
         self._worker: Optional[ThumbnailFetchWorker] = None
         self._pixmap: Optional[QPixmap] = None
         self.duration_text: str = ""
+        self._state = "placeholder"
 
         self._setup_ui()
+        ThemeManager().theme_changed.connect(lambda *_: self._apply_theme())
         self.show_placeholder()
 
     def _setup_ui(self):
@@ -94,49 +95,51 @@ class ThumbnailWidget(QFrame):
         layout.setSpacing(6)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.status_icon = QLabel("🎬")
-        self.status_icon.setStyleSheet("font-size: 24px;")
+        self.status_icon = QLabel()
+        self.status_icon.setFixedSize(28, 28)
         self.status_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.status_text = QLabel("等待影片網址...")
-        self.status_text.setStyleSheet("color: #8C95A6; font-size: 11px;")
+        self.status_text = QLabel("等待影片解析...")
         self.status_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_text.setWordWrap(True)
 
-        self.retry_btn = QPushButton("重新嘗試")
-        self.retry_btn.setMaximumWidth(90)
-        self.retry_btn.setStyleSheet("font-size: 11px; padding: 4px 8px;")
+        self.retry_btn = QPushButton("重試")
+        self.retry_btn.setMaximumWidth(84)
+        self.retry_btn.setFixedHeight(26)
         self.retry_btn.setVisible(False)
         self.retry_btn.clicked.connect(self._retry_load)
 
-        layout.addWidget(self.status_icon)
+        layout.addWidget(self.status_icon, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.status_text)
         layout.addWidget(self.retry_btn, 0, Qt.AlignmentFlag.AlignCenter)
 
+    def _apply_theme(self):
+        t = ThemeManager().tokens()
+        icon_name = "refresh" if self._state == "loading" else "film"
+        self.status_icon.setPixmap(render_svg_pixmap(icon_name, t["text_muted"], 24))
+        self.status_icon.setStyleSheet("background: transparent;")
+        self.status_text.setStyleSheet(f"color: {t['text_muted']}; font-size: 11.5px; background: transparent;")
+
     def load_url(self, url: str):
-        """Set thumbnail URL and start asynchronous background download."""
         if not url:
             self.show_placeholder()
             return
 
         self._current_url = url
-
-        # Check in-memory cache first
         if url in self._cache:
             self._pixmap = self._cache[url]
             self._apply_pixmap()
             return
 
-        # Show loading state
         self._pixmap = None
+        self._state = "loading"
         self.status_icon.setVisible(True)
-        self.status_icon.setText("⏳")
         self.status_text.setVisible(True)
-        self.status_text.setText("正在載入縮圖...")
+        self.status_text.setText("載入縮圖中...")
         self.retry_btn.setVisible(False)
+        self._apply_theme()
         self.update()
 
-        # Cancel previous worker if any
         if self._worker and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait(100)
@@ -147,35 +150,33 @@ class ThumbnailWidget(QFrame):
         self._worker.start()
 
     def show_placeholder(self):
-        """Reset to initial empty placeholder state."""
         self._current_url = ""
         self._pixmap = None
+        self._state = "placeholder"
         if self._worker and self._worker.isRunning():
             self._worker.cancel()
         self.status_icon.setVisible(True)
-        self.status_icon.setText("🎬")
         self.status_text.setVisible(True)
         self.status_text.setText("等待影片解析...")
         self.retry_btn.setVisible(False)
+        self._apply_theme()
         self.update()
 
     def set_duration(self, duration_str: str):
-        """Set duration string (e.g. '02:45') to render as an overlay badge."""
         self.duration_text = duration_str or ""
         self.update()
 
     def set_pixmap(self, pixmap: QPixmap):
-        """Directly set a pixmap."""
         scaled_pix = pixmap.scaled(
             self.target_w,
             self.target_h,
             Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-            Qt.TransformationMode.SmoothTransformation
+            Qt.TransformationMode.SmoothTransformation,
         )
         crop_x = max(0, (scaled_pix.width() - self.target_w) // 2)
         crop_y = max(0, (scaled_pix.height() - self.target_h) // 2)
         cropped_pix = scaled_pix.copy(crop_x, crop_y, self.target_w, self.target_h)
-        self._pixmap = self._create_rounded_pixmap(cropped_pix, radius=8)
+        self._pixmap = self._create_rounded_pixmap(cropped_pix, radius=5)
         self._apply_pixmap()
 
     def clear(self):
@@ -183,43 +184,36 @@ class ThumbnailWidget(QFrame):
         self.show_placeholder()
 
     def _on_fetch_success(self, img: QImage, req_url: str):
-        # Prevent race condition if user changed URL in the meantime
         if req_url != self._current_url:
             return
 
-        # Create rounded pixmap
         raw_pix = QPixmap.fromImage(img)
         scaled_pix = raw_pix.scaled(
             self.target_w,
             self.target_h,
             Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-            Qt.TransformationMode.SmoothTransformation
+            Qt.TransformationMode.SmoothTransformation,
         )
-
-        # Center crop to exact widget size
         crop_x = max(0, (scaled_pix.width() - self.target_w) // 2)
         crop_y = max(0, (scaled_pix.height() - self.target_h) // 2)
         cropped_pix = scaled_pix.copy(crop_x, crop_y, self.target_w, self.target_h)
 
-        # Apply rounded corner clipping
-        rounded_pix = self._create_rounded_pixmap(cropped_pix, radius=10)
+        rounded_pix = self._create_rounded_pixmap(cropped_pix, radius=5)
         self._cache[req_url] = rounded_pix
         self._pixmap = rounded_pix
         self._apply_pixmap()
 
-    def _create_rounded_pixmap(self, src: QPixmap, radius: int = 10) -> QPixmap:
+    def _create_rounded_pixmap(self, src: QPixmap, radius: int = 5) -> QPixmap:
         dest = QPixmap(src.size())
         dest.fill(Qt.GlobalColor.transparent)
 
         painter = QPainter(dest)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
         path = QPainterPath()
         path.addRoundedRect(0, 0, src.width(), src.height(), radius, radius)
         painter.setClipPath(path)
         painter.drawPixmap(0, 0, src)
         painter.end()
-
         return dest
 
     def _apply_pixmap(self):
@@ -232,11 +226,12 @@ class ThumbnailWidget(QFrame):
         if req_url != self._current_url:
             return
         self._pixmap = None
+        self._state = "failed"
         self.status_icon.setVisible(True)
-        self.status_icon.setText("🖼️")
         self.status_text.setVisible(True)
         self.status_text.setText("無法載入縮圖")
         self.retry_btn.setVisible(True)
+        self._apply_theme()
         self.update()
 
     def _retry_load(self):
@@ -250,9 +245,9 @@ class ThumbnailWidget(QFrame):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.drawPixmap(0, 0, self._pixmap)
 
-            # Draw bottom-right duration badge if available
             if self.duration_text:
                 font = painter.font()
+                font.setFamily(get_display_font_family())
                 font.setPointSize(10)
                 font.setBold(True)
                 painter.setFont(font)
@@ -261,19 +256,16 @@ class ThumbnailWidget(QFrame):
                 text_w = metrics.horizontalAdvance(self.duration_text)
                 text_h = metrics.height()
 
-                pad_x = 6
-                pad_y = 2
-                badge_w = text_w + pad_x * 2
-                badge_h = text_h + pad_y * 2
+                badge_w = text_w + 14
+                badge_h = text_h + 4
                 badge_x = self.width() - badge_w - 6
                 badge_y = self.height() - badge_h - 6
 
-                # Black rounded background
                 badge_rect = QRectF(badge_x, badge_y, badge_w, badge_h)
                 badge_path = QPainterPath()
-                badge_path.addRoundedRect(badge_rect, 4, 4)
-                painter.fillPath(badge_path, QColor(0, 0, 0, 205))
+                badge_path.addRoundedRect(badge_rect, 3, 3)
+                painter.fillPath(badge_path, QColor(24, 23, 22, 215))
 
-                # Crisp white text
-                painter.setPen(QColor(255, 255, 255))
+                painter.setPen(QColor("#F5F1EC"))
                 painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, self.duration_text)
+            painter.end()

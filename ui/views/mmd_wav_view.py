@@ -1,12 +1,15 @@
 """
 Hero View: MMD Compatible WAV Quick Processing Hub.
-Offers a streamlined, 1-click experience for converting web media
-or local files directly into verified MMD-standard WAV with modern Windows 11 Fluent Design.
+Streamlined 1-click conversion from web media or local files into strict MMD-standard
+16-bit Signed PCM 44.1 kHz Stereo WAV, with editorial typography and full Light/Dark theme support.
 """
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Optional
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -21,18 +24,20 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from core.config import ConfigManager
-from core.ffmpeg_engine import FFmpegEngine, MMDVerificationResult
+from core.ffmpeg_engine import MMDVerificationResult
 from core.task_manager import TaskManager
-from core.utils import format_time, parse_time_to_seconds
+from core.utils import parse_time_to_seconds
 from ui.components.audio_player import AudioPlayerWidget
 from ui.components.hero_banner import HeroBannerWidget
 from ui.components.toast import ToastManager, ToastType
-from ui.theme import ThemeManager
+from ui.icons import get_icon, render_svg_pixmap
+from ui.theme import ThemeManager, get_display_font_family
 
 
 class MMDWavView(QWidget):
@@ -47,70 +52,78 @@ class MMDWavView(QWidget):
 
         self.selected_local_file: Optional[Path] = None
         self.latest_output_file: Optional[str] = None
+        self._last_ver_valid: Optional[bool] = None
 
         self._setup_ui()
         self.setAcceptDrops(True)
         self.theme_mgr.theme_changed.connect(self._on_theme_changed)
+        self._apply_theme()
 
     def _setup_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(18, 14, 18, 14)
-        main_layout.setSpacing(12)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+
         content_widget = QWidget()
-        content_widget.setMinimumWidth(740)
         layout = QVBoxLayout(content_widget)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.setSpacing(14)
-        layout.setContentsMargins(16, 8, 16, 16)
+        layout.setSpacing(12)
+        layout.setContentsMargins(28, 16, 28, 16)
 
-        from PySide6.QtWidgets import QSizePolicy
-
-        # 1. Page Header matching 01_mmd_wav_zone.png
+        # 1. Editorial Page Header
         self.hero_banner = HeroBannerWidget(
-            title="·|·  MMD WAV 專區",
+            title="MMD WAV 專區",
             desc=[
-                "一鍵將網路影音或本機音樂轉換為 MMD (MikuMikuDance) 完美相容的 WAV 格式。"
+                "一鍵將網路影音或本機音樂轉換為 MikuMikuDance 完美相容的 16-bit PCM WAV 格式，支援拖放匯入與波形預覽。"
             ],
-            badge_type="wav"
+            badge_type="wav",
         )
-        self.hero_banner.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.hero_banner)
 
-        # 2. Source Input Card (URL & Local File on single cohesive card)
+        # 2. Source Input Card
         source_card = QFrame()
         source_card.setProperty("class", "card")
-        source_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        source_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         source_layout = QVBoxLayout(source_card)
-        source_layout.setContentsMargins(16, 12, 16, 12)
-        source_layout.setSpacing(10)
+        source_layout.setContentsMargins(18, 12, 18, 12)
+        source_layout.setSpacing(8)
 
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        self.lbl_title = QLabel("🔗  來源輸入")
-        self.lbl_title.setStyleSheet("font-size: 14px; font-weight: bold; color: #FFFFFF; background: transparent;")
-        lbl_sub = QLabel("支援輸入網路影音連結，或選擇本機音樂檔案進行轉檔。")
-        lbl_sub.setStyleSheet("font-size: 12px; color: #8E95A5; background: transparent;")
-        title_box.addWidget(self.lbl_title)
-        title_box.addWidget(lbl_sub)
-        source_layout.addLayout(title_box)
+        # Card Header
+        src_head = QHBoxLayout()
+        src_head.setSpacing(8)
+        self.src_icon_lbl = QLabel()
+        self.src_icon_lbl.setFixedSize(18, 18)
+        self.lbl_title = QLabel("來源輸入")
+        self.lbl_title.setProperty("class", "section_title")
+        self.lbl_sub = QLabel("支援貼上 YouTube、Bilibili、Niconico 連結，或選取 / 拖曳本機影音檔案")
+        self.lbl_sub.setProperty("class", "muted")
+        src_head.addWidget(self.src_icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        src_head.addWidget(self.lbl_title, 0, Qt.AlignmentFlag.AlignVCenter)
+        src_head.addSpacing(8)
+        src_head.addWidget(self.lbl_sub, 1, Qt.AlignmentFlag.AlignVCenter)
+        source_layout.addLayout(src_head)
 
-        # Row 1: URL input
+        # Row 1: URL Input
         row1 = QHBoxLayout()
         row1.setSpacing(10)
-        lbl_url = QLabel("🌐  影音網址：")
-        lbl_url.setFixedWidth(82)
-        lbl_url.setStyleSheet("color: #E1E4EA; font-size: 13px; background: transparent;")
+        lbl_url = QLabel("影音網址")
+        lbl_url.setProperty("class", "field_label")
+        lbl_url.setFixedWidth(74)
+
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText("貼上 YouTube、Bilibili、Niconico 或其他影音網址...")
-        self.url_input.setFixedHeight(34)
+        self.url_input.setFixedHeight(36)
+        self.url_input.textEdited.connect(self._on_url_edited)
 
-        self.paste_url_btn = QPushButton("🔗 貼上並解析")
-        self.paste_url_btn.setFixedHeight(34)
-        self.paste_url_btn.setFixedWidth(100)
+        self.paste_url_btn = QPushButton("貼上網址")
+        self.paste_url_btn.setFixedHeight(36)
+        self.paste_url_btn.setMinimumWidth(108)
+        self.paste_url_btn.setIconSize(QSize(14, 14))
+        self.paste_url_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.paste_url_btn.clicked.connect(self._paste_url)
 
         row1.addWidget(lbl_url)
@@ -118,173 +131,189 @@ class MMDWavView(QWidget):
         row1.addWidget(self.paste_url_btn)
         source_layout.addLayout(row1)
 
-        # Divider: ――― 或 ―――
+        # Divider: --- 或 ---
         divider_box = QHBoxLayout()
-        divider_box.setContentsMargins(0, 2, 0, 2)
+        divider_box.setContentsMargins(0, 0, 0, 0)
         divider_box.setSpacing(12)
-        line_left = QFrame()
-        line_left.setFrameShape(QFrame.Shape.HLine)
-        line_left.setStyleSheet("color: #262A35; background-color: #262A35;")
-        line_left.setFixedHeight(1)
-        or_label = QLabel("或")
-        or_label.setStyleSheet("color: #656D7E; font-size: 12px; background: transparent;")
-        line_right = QFrame()
-        line_right.setFrameShape(QFrame.Shape.HLine)
-        line_right.setStyleSheet("color: #262A35; background-color: #262A35;")
-        line_right.setFixedHeight(1)
-        divider_box.addWidget(line_left, 1)
-        divider_box.addWidget(or_label)
-        divider_box.addWidget(line_right, 1)
+        self.line_left = QFrame()
+        self.line_left.setFrameShape(QFrame.Shape.HLine)
+        self.line_left.setFixedHeight(1)
+        self.or_label = QLabel("OR / 或")
+        self.line_right = QFrame()
+        self.line_right.setFrameShape(QFrame.Shape.HLine)
+        self.line_right.setFixedHeight(1)
+        divider_box.addWidget(self.line_left, 1)
+        divider_box.addWidget(self.or_label)
+        divider_box.addWidget(self.line_right, 1)
         source_layout.addLayout(divider_box)
 
-        # Row 2: Local file
+        # Row 2: Local File Input
         row2 = QHBoxLayout()
         row2.setSpacing(10)
-        lbl_file = QLabel("📄  本機檔案：")
-        lbl_file.setFixedWidth(82)
-        lbl_file.setStyleSheet("color: #E1E4EA; font-size: 13px; background: transparent;")
+        lbl_file = QLabel("本機檔案")
+        lbl_file.setProperty("class", "field_label")
+        lbl_file.setFixedWidth(74)
+
         self.file_path_label = QLineEdit()
         self.file_path_label.setReadOnly(True)
-        self.file_path_label.setPlaceholderText("未選擇檔案 (可匯入 MP3、MP4、FLAC、M4A 等常見格式)")
-        self.file_path_label.setFixedHeight(34)
+        self.file_path_label.setPlaceholderText("尚未選擇檔案（支援直接拖曳 MP3、MP4、FLAC、M4A、WAV 至視窗）")
+        self.file_path_label.setFixedHeight(36)
 
-        self.browse_btn = QPushButton("📁 瀏覽檔案...")
-        self.browse_btn.setFixedHeight(34)
-        self.browse_btn.setFixedWidth(100)
+        self.clear_file_btn = QPushButton()
+        self.clear_file_btn.setFixedSize(36, 36)
+        self.clear_file_btn.setIconSize(QSize(14, 14))
+        self.clear_file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clear_file_btn.setToolTip("清除已選取的本機檔案")
+        self.clear_file_btn.setVisible(False)
+        self.clear_file_btn.clicked.connect(self._clear_local_file)
+
+        self.browse_btn = QPushButton("瀏覽檔案")
+        self.browse_btn.setFixedHeight(36)
+        self.browse_btn.setMinimumWidth(108)
+        self.browse_btn.setIconSize(QSize(14, 14))
+        self.browse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.browse_btn.clicked.connect(self._browse_file)
 
         row2.addWidget(lbl_file)
         row2.addWidget(self.file_path_label, 1)
+        row2.addWidget(self.clear_file_btn)
         row2.addWidget(self.browse_btn)
         source_layout.addLayout(row2)
 
         layout.addWidget(source_card)
 
-        # 3. MMD Compatible Settings Card
+        # 3. MMD Compatible Output Settings Card
         opt_card = QFrame()
         opt_card.setProperty("class", "card")
-        opt_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        opt_card_layout = QVBoxLayout(opt_card)
-        opt_card_layout.setContentsMargins(16, 14, 16, 14)
-        opt_card_layout.setSpacing(12)
+        opt_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        opt_layout = QVBoxLayout(opt_card)
+        opt_layout.setContentsMargins(18, 12, 18, 12)
+        opt_layout.setSpacing(10)
 
-        self.opt_title = QLabel("🎛  MMD WAV 輸出設定 (建議依預設進行匯出)")
-        self.opt_title.setStyleSheet("font-size: 14px; font-weight: bold; color: #FFFFFF; background: transparent;")
-        opt_card_layout.addWidget(self.opt_title)
+        opt_head = QHBoxLayout()
+        opt_head.setSpacing(8)
+        self.opt_icon_lbl = QLabel()
+        self.opt_icon_lbl.setFixedSize(18, 18)
+        self.opt_title = QLabel("MMD WAV 輸出參數")
+        self.opt_title.setProperty("class", "section_title")
+        self.bit_badge = QLabel("16-BIT SIGNED PCM · MMD 標準規格")
+        opt_head.addWidget(self.opt_icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        opt_head.addWidget(self.opt_title, 0, Qt.AlignmentFlag.AlignVCenter)
+        opt_head.addStretch(1)
+        opt_head.addWidget(self.bit_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        opt_layout.addLayout(opt_head)
 
         grid = QGridLayout()
-        grid.setSpacing(10)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(9)
         grid.setContentsMargins(0, 0, 0, 0)
 
         # Row 0: Sample rate & Channels
-        lbl_sr = QLabel("採樣頻率：")
-        lbl_sr.setFixedWidth(82)
-        lbl_sr.setStyleSheet("color: #E1E4EA; font-size: 13px; background: transparent;")
+        lbl_sr = QLabel("採樣頻率")
+        lbl_sr.setProperty("class", "field_label")
+        lbl_sr.setFixedWidth(68)
         self.sr_combo = QComboBox()
-        self.sr_combo.addItems(["44,100 Hz (MMD 標準推薦)", "48,000 Hz"])
-        self.sr_combo.setFixedHeight(34)
+        self.sr_combo.addItems(["44,100 Hz (MMD 推薦)", "48,000 Hz"])
+        self.sr_combo.setFixedHeight(36)
 
-        lbl_ch = QLabel("聲道配置：")
-        lbl_ch.setFixedWidth(82)
-        lbl_ch.setStyleSheet("color: #E1E4EA; font-size: 13px; background: transparent;")
+        lbl_ch = QLabel("聲道配置")
+        lbl_ch.setProperty("class", "field_label")
+        lbl_ch.setFixedWidth(68)
         self.ch_combo = QComboBox()
-        self.ch_combo.addItems(["Stereo 雙聲道 (MMD 預設)", "Mono 單聲道"])
-        self.ch_combo.setFixedHeight(34)
+        self.ch_combo.addItems(["Stereo 雙聲道 (預設)", "Mono 單聲道"])
+        self.ch_combo.setFixedHeight(36)
 
         grid.addWidget(lbl_sr, 0, 0)
         grid.addWidget(self.sr_combo, 0, 1)
         grid.addWidget(lbl_ch, 0, 2)
         grid.addWidget(self.ch_combo, 0, 3)
 
-        # Row 1: Bit Depth & Volume Gain
-        lbl_bit = QLabel("位元深度：")
-        lbl_bit.setFixedWidth(82)
-        lbl_bit.setStyleSheet("color: #E1E4EA; font-size: 13px; background: transparent;")
-        self.bit_label = QLabel("16-bit Signed PCM (標準)")
-        self.bit_label.setStyleSheet("font-weight: bold; color: #00D2B4; font-size: 13px;")
-
-        lbl_gain = QLabel("音量增益 (dB)：")
-        lbl_gain.setFixedWidth(110)
-        lbl_gain.setStyleSheet("color: #E1E4EA; font-size: 13px; background: transparent;")
+        # Row 1: Volume Gain & Trimming
+        lbl_gain = QLabel("音量增益")
+        lbl_gain.setProperty("class", "field_label")
+        lbl_gain.setFixedWidth(68)
         self.gain_spin = QDoubleSpinBox()
         self.gain_spin.setRange(-24.0, 24.0)
         self.gain_spin.setValue(0.0)
         self.gain_spin.setSingleStep(0.5)
         self.gain_spin.setSuffix(" dB")
-        self.gain_spin.setFixedHeight(34)
+        self.gain_spin.setFixedHeight(36)
 
-        grid.addWidget(lbl_bit, 1, 0)
-        grid.addWidget(self.bit_label, 1, 1)
-        grid.addWidget(lbl_gain, 1, 2)
-        grid.addWidget(self.gain_spin, 1, 3)
+        lbl_trim = QLabel("音訊裁切")
+        lbl_trim.setProperty("class", "field_label")
+        lbl_trim.setFixedWidth(68)
+
+        trim_box = QHBoxLayout()
+        trim_box.setSpacing(8)
+        self.trim_start_input = QLineEdit()
+        self.trim_start_input.setPlaceholderText("開始 00:00")
+        self.trim_start_input.setFixedHeight(36)
+        self.to_lbl = QLabel("至")
+        self.to_lbl.setProperty("class", "muted")
+        self.trim_end_input = QLineEdit()
+        self.trim_end_input.setPlaceholderText("結束 02:30")
+        self.trim_end_input.setFixedHeight(36)
+        trim_box.addWidget(self.trim_start_input, 1)
+        trim_box.addWidget(self.to_lbl)
+        trim_box.addWidget(self.trim_end_input, 1)
+
+        grid.addWidget(lbl_gain, 1, 0)
+        grid.addWidget(self.gain_spin, 1, 1)
+        grid.addWidget(lbl_trim, 1, 2)
+        grid.addLayout(trim_box, 1, 3)
 
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
+        opt_layout.addLayout(grid)
 
-        # Row 2: Trimming & Checkboxes
-        lbl_trim = QLabel("音訊裁切 (選用)：")
-        lbl_trim.setFixedWidth(110)
-        lbl_trim.setStyleSheet("color: #E1E4EA; font-size: 13px; background: transparent;")
-        trim_box = QHBoxLayout()
-        trim_box.setSpacing(6)
-        self.trim_start_input = QLineEdit()
-        self.trim_start_input.setPlaceholderText("開始 (例如 00:10)")
-        self.trim_start_input.setFixedHeight(32)
-        to_lbl = QLabel("至")
-        to_lbl.setStyleSheet("color: #8E95A5; font-size: 12px; background: transparent;")
-        self.trim_end_input = QLineEdit()
-        self.trim_end_input.setPlaceholderText("結束 (例如 02:45)")
-        self.trim_end_input.setFixedHeight(32)
-        trim_box.addWidget(self.trim_start_input, 1)
-        trim_box.addWidget(to_lbl)
-        trim_box.addWidget(self.trim_end_input, 1)
-
-        chk_box = QHBoxLayout()
-        chk_box.setSpacing(14)
+        # Row 2: Audio Post-Processing Checkboxes on dedicated uncrowded line
+        chk_row = QHBoxLayout()
+        chk_row.setContentsMargins(0, 2, 0, 0)
+        chk_row.setSpacing(24)
         self.silence_check = QCheckBox("移除前後靜音片段")
-        self.norm_check = QCheckBox("音量正規化 (將音量調整至合理範圍)")
-        chk_box.addWidget(self.silence_check)
-        chk_box.addWidget(self.norm_check)
+        self.norm_check = QCheckBox("自動音量正規化（調整至穩定響度）")
+        chk_row.addWidget(self.silence_check)
+        chk_row.addWidget(self.norm_check)
+        chk_row.addStretch(1)
+        opt_layout.addLayout(chk_row)
 
-        trim_chk_row = QHBoxLayout()
-        trim_chk_row.setSpacing(14)
-        trim_chk_row.addWidget(lbl_trim)
-        trim_chk_row.addLayout(trim_box, 1)
-        trim_chk_row.addLayout(chk_box, 1)
-
-        opt_card_layout.addLayout(grid)
-        opt_card_layout.addLayout(trim_chk_row)
         layout.addWidget(opt_card)
 
-        # 4. Full-Width Action Button: "📥 立即下載 / 轉檔為 MMD WAV"
-        self.process_btn = QPushButton("📥 立即下載 / 轉檔為 MMD WAV")
+        # 4. Primary Action Button
+        self.process_btn = QPushButton("立即下載 / 轉檔為 MMD WAV")
         self.process_btn.setProperty("class", "primary")
-        self.process_btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.process_btn.setFixedHeight(42)
-        self.process_btn.setStyleSheet("font-size: 15px; font-weight: bold;")
+        self.process_btn.setIconSize(QSize(17, 17))
+        self.process_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.process_btn.clicked.connect(self._start_process)
         layout.addWidget(self.process_btn)
 
-        # 5. Result Verification Card (Initially hidden until processed)
+        # 5. Result Verification Card (Shown upon completion)
         self.result_card = QFrame()
-        self.result_card.setProperty("class", "card")
-        self.result_card.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.result_card.setProperty("class", "hero_card")
+        self.result_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.result_card.setVisible(False)
         self.result_layout = QVBoxLayout(self.result_card)
-        self.result_layout.setContentsMargins(14, 12, 14, 12)
+        self.result_layout.setContentsMargins(18, 14, 18, 14)
         self.result_layout.setSpacing(8)
 
         self.result_badge = QLabel("")
-        self.result_badge.setStyleSheet("font-size: 14px; font-weight: bold;")
         self.result_layout.addWidget(self.result_badge)
 
         self.details_label = QLabel("")
-        self.details_label.setStyleSheet("font-size: 12px; line-height: 1.5; color: #A3AAB8;")
+        self.details_label.setWordWrap(True)
         self.result_layout.addWidget(self.details_label)
 
         result_btns = QHBoxLayout()
+        result_btns.setSpacing(10)
         self.result_open_btn = QPushButton("開啟檔案")
+        self.result_open_btn.setFixedHeight(34)
+        self.result_open_btn.setMinimumWidth(104)
+        self.result_open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.result_folder_btn = QPushButton("開啟輸出資料夾")
+        self.result_folder_btn.setFixedHeight(34)
+        self.result_folder_btn.setMinimumWidth(134)
+        self.result_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         result_btns.addWidget(self.result_open_btn)
         result_btns.addWidget(self.result_folder_btn)
         result_btns.addStretch(1)
@@ -294,38 +323,70 @@ class MMDWavView(QWidget):
 
         # 6. Audio Preview Player
         self.player_widget = AudioPlayerWidget(self.ffmpeg_engine)
-        self.player_widget.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.player_widget)
 
         layout.addStretch(1)
 
         scroll.setWidget(content_widget)
-        main_layout.addWidget(scroll)
+        outer_layout.addWidget(scroll)
 
-        # Connections
         self.result_open_btn.clicked.connect(self._open_result_file)
         self.result_folder_btn.clicked.connect(self._open_result_folder)
+
+    def _apply_theme(self):
+        t = self.theme_mgr.tokens()
+        disp = get_display_font_family()
+
+        self.src_icon_lbl.setPixmap(render_svg_pixmap("link", t["accent_title"], 17))
+        self.opt_icon_lbl.setPixmap(render_svg_pixmap("sliders", t["accent_title"], 17))
+
+        self.paste_url_btn.setIcon(get_icon("clipboard", t["text_primary"], 14))
+        self.browse_btn.setIcon(get_icon("folder", t["text_primary"], 14))
+        self.clear_file_btn.setIcon(get_icon("close", t["text_secondary"], 14))
+        self.process_btn.setIcon(get_icon("waveform", t["cta_text"], 17))
+        self.result_open_btn.setIcon(get_icon("play", t["text_primary"], 13))
+        self.result_folder_btn.setIcon(get_icon("folder_open", t["text_primary"], 14))
+
+        self.line_left.setStyleSheet(f"background-color: {t['border']}; border: none;")
+        self.line_right.setStyleSheet(f"background-color: {t['border']}; border: none;")
+        self.or_label.setStyleSheet(
+            f'font-family: "{disp}", sans-serif; font-size: 12px; letter-spacing: 1.5px; '
+            f"color: {t['text_muted']}; background: transparent;"
+        )
+        self.bit_badge.setStyleSheet(
+            f'font-family: "{disp}", sans-serif; font-size: 11.5px; font-weight: 600; letter-spacing: 1px; '
+            f"color: {t['accent_title']}; background-color: {t['accent_soft']}; "
+            f"border: 1px solid {t['accent_border']}; border-radius: 3px; padding: 3px 10px;"
+        )
+        self.details_label.setStyleSheet(f"font-size: 12.5px; color: {t['text_secondary']}; background: transparent;")
+        if self._last_ver_valid is True:
+            self.result_badge.setStyleSheet(f"color: {t['success']}; font-size: 14px; font-weight: 700; background: transparent;")
+        elif self._last_ver_valid is False:
+            self.result_badge.setStyleSheet(f"color: {t['warning']}; font-size: 14px; font-weight: 700; background: transparent;")
+
+    def _on_theme_changed(self, mode: str, accent: str):
+        self._apply_theme()
+
+    def _on_url_edited(self, text: str):
+        if text.strip() and self.selected_local_file is not None:
+            self._clear_local_file()
+
+    def _clear_local_file(self):
+        self.selected_local_file = None
+        self.file_path_label.clear()
+        self.clear_file_btn.setVisible(False)
 
     def _paste_url(self):
         clip = QApplication.clipboard().text().strip()
         if clip:
+            self._clear_local_file()
             self.url_input.setText(clip)
             ToastManager.show_toast(
                 self,
-                title="已貼上網址",
-                message=clip[:50] + ("..." if len(clip) > 50 else ""),
-                toast_type=ToastType.INFO
+                title="已貼上影音網址",
+                message=clip[:60] + ("..." if len(clip) > 60 else ""),
+                toast_type=ToastType.INFO,
             )
-
-    def _on_theme_changed(self, mode: str, accent: str):
-        is_dark = (mode == "dark")
-        text_pri = "#FFFFFF" if is_dark else "#181A20"
-        if hasattr(self, "lbl_title"):
-            self.lbl_title.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {text_pri}; background: transparent;")
-        if hasattr(self, "opt_title"):
-            self.opt_title.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {text_pri}; background: transparent;")
-        if hasattr(self, "bit_label"):
-            self.bit_label.setStyleSheet(f"font-weight: bold; color: {accent}; font-size: 13px;")
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
@@ -335,9 +396,11 @@ class MMDWavView(QWidget):
         urls = event.mimeData().urls()
         if urls:
             first_path = Path(urls[0].toLocalFile())
-            if first_path.exists():
+            if first_path.exists() and first_path.is_file():
                 self.selected_local_file = first_path
                 self.file_path_label.setText(str(first_path))
+                self.clear_file_btn.setVisible(True)
+                self.url_input.clear()
                 self.player_widget.load_audio(first_path)
 
     def _browse_file(self):
@@ -345,17 +408,23 @@ class MMDWavView(QWidget):
             self,
             "選取音訊或影片檔案",
             "",
-            "影音檔案 (*.mp3 *.mp4 *.flac *.m4a *.wav *.ogg *.opus *.mkv *.webm *.mov *.aac);;所有檔案 (*.*)"
+            "影音檔案 (*.mp3 *.mp4 *.flac *.m4a *.wav *.ogg *.opus *.mkv *.webm *.mov *.aac);;所有檔案 (*.*)",
         )
         if file_path:
             p = Path(file_path)
             self.selected_local_file = p
             self.file_path_label.setText(str(p))
+            self.clear_file_btn.setVisible(True)
+            self.url_input.clear()
             self.player_widget.load_audio(p)
 
     def _start_process(self):
         url = self.url_input.text().strip()
-        local_file = self.selected_local_file if (self.selected_local_file and self.selected_local_file.exists()) else None
+        local_file = (
+            self.selected_local_file
+            if (self.selected_local_file and self.selected_local_file.exists())
+            else None
+        )
 
         if not url and not local_file:
             QMessageBox.warning(self, "未指定來源", "請先輸入影音網址，或瀏覽選取本機檔案！")
@@ -373,7 +442,7 @@ class MMDWavView(QWidget):
         norm = self.norm_check.isChecked()
 
         if local_file and local_file.exists():
-            task = self.task_manager.add_convert_task(
+            self.task_manager.add_convert_task(
                 input_file=local_file,
                 output_dir=out_dir,
                 mode="mmd_wav",
@@ -384,16 +453,16 @@ class MMDWavView(QWidget):
                 trim_start=t_start,
                 trim_end=t_end,
                 remove_silence=rem_silence,
-                normalize=norm
+                normalize=norm,
             )
             ToastManager.show_toast(
                 self,
                 title="已加入 MMD WAV 轉檔佇列",
                 message=f"已排程：「{local_file.name}」",
-                toast_type=ToastType.SUCCESS
+                toast_type=ToastType.SUCCESS,
             )
         elif url:
-            task = self.task_manager.add_download_task(
+            self.task_manager.add_download_task(
                 url=url,
                 output_dir=out_dir,
                 mode="mmd_wav",
@@ -404,28 +473,30 @@ class MMDWavView(QWidget):
                 trim_start=t_start,
                 trim_end=t_end,
                 remove_silence=rem_silence,
-                normalize=norm
+                normalize=norm,
             )
             ToastManager.show_toast(
                 self,
                 title="已加入 MMD WAV 下載佇列",
-                message="已開始在背景下載與處理，可至「任務管理」查看",
-                toast_type=ToastType.SUCCESS
+                message="已開始在背景下載與轉檔，可至「任務管理」查看即時進度",
+                toast_type=ToastType.SUCCESS,
             )
             self.url_input.clear()
 
     def show_verification_result(self, task_output_file: str, verification: MMDVerificationResult):
         self.latest_output_file = task_output_file
+        self._last_ver_valid = verification.is_valid
         self.result_card.setVisible(True)
 
+        t = self.theme_mgr.tokens()
         if verification.is_valid:
-            self.result_badge.setText("✓ MMD 相容標準驗證通過！ (可直接匯入 MMD 完美播放)")
-            self.result_badge.setStyleSheet("color: #00E676; font-size: 14px; font-weight: bold;")
+            self.result_badge.setText("MMD 相容標準驗證通過 — 可直接匯入 MMD 完美播放")
+            self.result_badge.setStyleSheet(f"color: {t['success']}; font-size: 14px; font-weight: 700; background: transparent;")
         else:
-            self.result_badge.setText(f"⚠ MMD 驗證提示: {verification.message}")
-            self.result_badge.setStyleSheet("color: #FFB300; font-size: 14px; font-weight: bold;")
+            self.result_badge.setText(f"MMD 驗證提示：{verification.message}")
+            self.result_badge.setStyleSheet(f"color: {t['warning']}; font-size: 14px; font-weight: 700; background: transparent;")
 
-        detail_text = "\n".join([f"• {k}: {v}" for k, v in verification.details.items()])
+        detail_text = "  ·  ".join([f"{k}: {v}" for k, v in verification.details.items()])
         self.details_label.setText(detail_text)
 
         p = Path(task_output_file)
@@ -434,7 +505,6 @@ class MMDWavView(QWidget):
 
     def _open_result_file(self):
         if self.latest_output_file and Path(self.latest_output_file).exists():
-            import sys, subprocess, os
             if sys.platform == "win32":
                 os.startfile(self.latest_output_file)
             else:
@@ -442,7 +512,6 @@ class MMDWavView(QWidget):
 
     def _open_result_folder(self):
         if self.latest_output_file:
-            import sys, subprocess
             p = Path(self.latest_output_file)
             if sys.platform == "win32":
                 subprocess.Popen(f'explorer /select,"{p}"')

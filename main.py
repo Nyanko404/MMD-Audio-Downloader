@@ -3,7 +3,6 @@ MMD Audio Downloader — 多功能影音下載與轉換器
 Main Application Entry Point.
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -35,9 +34,12 @@ def main():
     app.setApplicationDisplayName("MMD Audio Downloader")
     app.setOrganizationName("MMDStudio")
 
-    # Set default system font for Windows Traditional Chinese
+    # Load bundled Barlow Condensed display fonts and set Noto Sans TC / JhengHei UI body font
+    from ui.theme import ensure_fonts_loaded
+    _, body_font = ensure_fonts_loaded()
     default_font = app.font()
-    default_font.setFamilies(["Segoe UI Variable", "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei", "sans-serif"])
+    default_font.setFamilies([body_font, "Noto Sans TC", "Microsoft JhengHei UI", "Segoe UI", "sans-serif"])
+    default_font.setPointSize(10)
     app.setFont(default_font)
 
     # Set application icon

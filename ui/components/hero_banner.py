@@ -1,26 +1,35 @@
 """
-Page Header Component for MMD Audio Downloader.
-Displays a clean, modern Windows 11 Fluent Design header matching the official mockups:
-prominent page title with icon (22px bold), crisp subtitle (13px secondary text),
-and optional right-aligned widget (e.g., target format combobox).
+Editorial Page Header Component for MMD Audio Downloader.
+Styled directly after https://frosty-sky-53a4.nekoeagame.workers.dev/:
+- Rose indicator dot + tracked Barlow Condensed uppercase eyebrow (e.g. "01 / MMD WAV STUDIO")
+- Crisp editorial Chinese title + clear subtitle
+- Optional right-aligned control widget
+- Crisp 1px stone hairline divider at the bottom
 """
 
 from typing import List, Optional, Union
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QVBoxLayout,
     QWidget,
 )
-from ui.theme import ThemeManager
+from ui.theme import ThemeManager, get_display_font_family
+
+
+EYEBROW_MAP = {
+    "wav": "01 / MMD WAV STUDIO",
+    "download": "02 / MEDIA DOWNLOADER",
+    "converter": "03 / BATCH CONVERTER",
+    "tasks": "04 / TASK QUEUE",
+    "settings": "05 / PREFERENCES",
+}
 
 
 class HeroBannerWidget(QWidget):
-    """
-    Clean page header with title, subtitle, and optional right control widget.
-    Matches 01_mmd_wav_zone.png through 05_settings_view.png 1:1.
-    """
+    """Editorial section header with eyebrow indicator, title, subtitle, and bottom hairline."""
 
     def __init__(
         self,
@@ -28,57 +37,79 @@ class HeroBannerWidget(QWidget):
         desc: Union[str, List[str]],
         badge_type: str = "wav",
         right_widget: Optional[QWidget] = None,
+        eyebrow: Optional[str] = None,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
         self.title_text = title
         self.desc_text = desc if isinstance(desc, list) else [desc]
         self.badge_type = badge_type
+        self.eyebrow_text = eyebrow or EYEBROW_MAP.get(badge_type, "STUDIO")
         self.right_widget = right_widget
         self.theme_mgr = ThemeManager()
 
         self.setObjectName("page_header")
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-
         self._setup_ui()
         self.theme_mgr.theme_changed.connect(self._on_theme_changed)
+        self._apply_theme_styles()
 
     def _setup_ui(self):
-        main_layout = QHBoxLayout(self)
-        main_layout.setContentsMargins(4, 2, 8, 4)
-        main_layout.setSpacing(16)
-        main_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(12)
 
-        # Left Column: Title + Subtitle
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(16)
+
+        # Left column: Eyebrow + Title + Subtitle
         text_v = QVBoxLayout()
         text_v.setContentsMargins(0, 0, 0, 0)
-        text_v.setSpacing(3)
-        text_v.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        text_v.setSpacing(4)
         self.text_col = text_v
 
-        # Title Label (22px bold)
+        # Eyebrow row: rose dot + uppercase display label
+        eyebrow_row = QHBoxLayout()
+        eyebrow_row.setContentsMargins(0, 0, 0, 0)
+        eyebrow_row.setSpacing(8)
+
+        self.dot_label = QLabel()
+        self.dot_label.setFixedSize(7, 7)
+        eyebrow_row.addWidget(self.dot_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.eyebrow_label = QLabel(self.eyebrow_text)
+        eyebrow_row.addWidget(self.eyebrow_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        eyebrow_row.addStretch(1)
+        text_v.addLayout(eyebrow_row)
+
+        # Main Title
         self.title_label = QLabel(self.title_text)
-        self.title_label.setStyleSheet(
-            "font-size: 22px; font-weight: bold; color: #FFFFFF; background: transparent; padding: 0px;"
-        )
         text_v.addWidget(self.title_label)
 
-        # Subtitle Labels (13px)
-        self.desc_labels = []
+        # Subtitle lines
+        self.desc_labels: List[QLabel] = []
         for line in self.desc_text:
             lbl = QLabel(line)
-            lbl.setStyleSheet(
-                "font-size: 13px; color: #A3AAB8; background: transparent; padding: 0px;"
-            )
             lbl.setWordWrap(True)
             text_v.addWidget(lbl)
             self.desc_labels.append(lbl)
 
-        main_layout.addLayout(text_v, 1)
+        top_row.addLayout(text_v, 1)
 
-        # Optional right custom widget (e.g., target format combobox in ConverterView)
         if self.right_widget:
-            main_layout.addWidget(self.right_widget, 0, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+            top_row.addWidget(
+                self.right_widget,
+                0,
+                Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight,
+            )
+
+        outer.addLayout(top_row)
+
+        # Crisp 1px bottom editorial hairline divider
+        self.divider = QFrame()
+        self.divider.setFrameShape(QFrame.Shape.HLine)
+        self.divider.setFixedHeight(1)
+        outer.addWidget(self.divider)
 
     def set_title(self, text: str):
         self.title_text = text
@@ -92,27 +123,38 @@ class HeroBannerWidget(QWidget):
         self.desc_labels.clear()
         for line in self.desc_text:
             lbl = QLabel(line)
-            is_dark = self.theme_mgr.is_dark()
-            color = "#A3AAB8" if is_dark else "#5A6272"
-            lbl.setStyleSheet(
-                f"font-size: 13px; color: {color}; background: transparent; padding: 0px;"
-            )
             lbl.setWordWrap(True)
             self.text_col.addWidget(lbl)
             self.desc_labels.append(lbl)
+        self._apply_theme_styles()
 
-    def _on_theme_changed(self, mode: str, accent: str):
-        is_dark = self.theme_mgr.is_dark()
-        title_color = "#FFFFFF" if is_dark else "#111318"
-        desc_color = "#A3AAB8" if is_dark else "#5A6272"
+    def _apply_theme_styles(self):
+        t = self.theme_mgr.tokens()
+        disp = get_display_font_family()
 
+        self.dot_label.setStyleSheet(
+            f"background-color: {t['accent']}; border-radius: 3px;"
+        )
+        self.eyebrow_label.setStyleSheet(
+            f'font-family: "{disp}", "Arial Narrow", sans-serif; '
+            f"font-size: 12px; font-weight: 600; letter-spacing: 2px; "
+            f"color: {t['accent_title']}; background: transparent;"
+        )
         self.title_label.setStyleSheet(
-            f"font-size: 22px; font-weight: bold; color: {title_color}; background: transparent; padding: 0px;"
+            f"font-size: 24px; font-weight: 700; color: {t['text_primary']}; "
+            f"background: transparent; padding: 0px;"
         )
         for lbl in self.desc_labels:
             lbl.setStyleSheet(
-                f"font-size: 13px; color: {desc_color}; background: transparent; padding: 0px;"
+                f"font-size: 13px; color: {t['text_secondary']}; "
+                f"background: transparent; padding: 0px;"
             )
+        self.divider.setStyleSheet(
+            f"background-color: {t['border']}; border: none;"
+        )
+
+    def _on_theme_changed(self, mode: str, accent: str):
+        self._apply_theme_styles()
 
 
 # Alias for backwards compatibility

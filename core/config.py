@@ -24,16 +24,17 @@ class MMDWavConfig:
 class AppConfig:
     output_dir: str = ""
     max_concurrent_tasks: int = 3
-    theme_mode: str = "dark"      # "dark", "light", "system"
-    accent_color: str = "#00D2B4"  # Default Miku Cyan/Teal
-    theme: str = "dark"           # Kept for backward compatibility
+    theme_mode: str = "light"      # "dark", "light", "system"
+    accent_color: str = "#AF485B"  # Default Rose Crimson from Nyanko-Sama Editorial theme
+    theme: str = "light"           # Kept for backward compatibility
+    theme_palette_version: int = 2
     language: str = "zh_TW"
     preferred_format: str = "WAV" # "WAV", "MP3", "MP4", "FLAC", "M4A", "MKV"
     audio_format: str = "WAV"
     audio_quality: str = "best"   # "best", "320k", "256k", "192k", "128k"
     video_format: str = "MP4"
     video_quality: str = "best"   # "best", "2160", "1440", "1080", "720", "480", "360"
-    video_codec: str = "h264"     # "h264", "copy"
+    video_codec: str = "h264"     # "h264", "hevc", "av1", "copy"
     use_gpu_acceleration: bool = True  # Enable GPU hardware encoding if available
     gpu_backend: str = "auto"          # "auto", "nvenc", "qsv", "amf", "cpu"
     sidebar_collapsed: bool = False
@@ -48,11 +49,17 @@ class AppConfig:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "AppConfig":
+        data = dict(data)
         mmd_data = data.pop("mmd_wav", {})
         mmd_cfg = MMDWavConfig(**mmd_data) if isinstance(mmd_data, dict) else MMDWavConfig()
         # Backward compatibility for theme -> theme_mode
         if "theme" in data and "theme_mode" not in data:
             data["theme_mode"] = data["theme"]
+        # One-time migration from legacy v1 default cyan to editorial rose palette
+        if data.get("theme_palette_version", 1) < 2:
+            if str(data.get("accent_color", "")).upper() in ("", "#00D2B4"):
+                data["accent_color"] = "#AF485B"
+            data["theme_palette_version"] = 2
         valid_keys = {k for k in cls.__dataclass_fields__.keys() if k != "mmd_wav"}
         filtered = {k: v for k, v in data.items() if k in valid_keys}
         return cls(mmd_wav=mmd_cfg, **filtered)

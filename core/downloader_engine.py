@@ -9,7 +9,6 @@ import os
 import re
 import shutil
 import sys
-import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -17,8 +16,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import yt_dlp
 from yt_dlp.utils import DownloadCancelled
 
-from core.ffmpeg_engine import FFmpegEngine, MMDVerificationResult, MediaInfo
-from core.utils import get_bin_dir, get_unique_filename, sanitize_filename
+from core.ffmpeg_engine import FFmpegEngine, MMDVerificationResult
+from core.utils import get_unique_filename, sanitize_filename
 
 
 @dataclass
@@ -220,12 +219,15 @@ class DownloaderEngine:
         audio_quality: str = "best",
         video_quality: str = "best",
         video_codec: str = "h264",
+        audio_codec: str = "",
         custom_filename: Optional[str] = None,
         progress_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
         cancel_check: Optional[Callable[[], bool]] = None,
-        # Advanced MMD WAV options
+        # Advanced MMD WAV & audio options
         sample_rate: int = 44100,
         channels: int = 2,
+        bit_depth: int = 16,
+        flac_level: int = 5,
         volume_gain_db: float = 0.0,
         trim_start: Optional[float] = None,
         trim_end: Optional[float] = None,
@@ -322,23 +324,36 @@ class DownloaderEngine:
             clean_res = re.sub(r"[^\d]", "", video_quality) if video_quality != "best" else ""
 
             if target_fmt_upper == "MP4":
-                # Prefer native H.264 (avc1) video + native AAC (m4a) audio for zero-transcode instant merging!
+                # Prefer native video stream matching requested codec + native AAC (m4a) audio for fast merging
+                req_vc_pref = (video_codec or "h264").lower()
+                if req_vc_pref == "av1":
+                    vcodec_filter = "vcodec^=av01"
+                elif req_vc_pref == "hevc":
+                    vcodec_filter = "vcodec^=hev1"
+                else:
+                    vcodec_filter = "vcodec^=avc1"
+
                 if clean_res:
                     ydl_opts["format"] = (
-                        f"bestvideo[vcodec^=avc1][height<={clean_res}]+bestaudio[ext=m4a]/"
+                        f"bestvideo[{vcodec_filter}][height<={clean_res}]+bestaudio[ext=m4a]/"
                         f"bestvideo[ext=mp4][height<={clean_res}]+bestaudio[ext=m4a]/"
-                        f"bestvideo[vcodec^=avc1][height<={clean_res}]+bestaudio/"
+                        f"bestvideo[{vcodec_filter}][height<={clean_res}]+bestaudio/"
                         f"bestvideo[height<={clean_res}]+bestaudio/best[height<={clean_res}]/best"
                     )
                 else:
                     ydl_opts["format"] = (
-                        "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/"
-                        "bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
-                        "bestvideo[vcodec^=avc1]+bestaudio/"
+                        f"bestvideo[{vcodec_filter}]+bestaudio[ext=m4a]/"
+                        f"bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+                        f"bestvideo[{vcodec_filter}]+bestaudio/"
                         "bestvideo+bestaudio/best"
                     )
                 ydl_opts["merge_output_format"] = "mp4"
-                ydl_opts["postprocessor_args"] = {"merger": ["-c:v", "copy", "-c:a", "aac"]}
+                if (audio_codec or "").lower() == "copy":
+                    ydl_opts["postprocessor_args"] = {"merger": ["-c:v", "copy", "-c:a", "copy"]}
+                else:
+                    br_map = {"best": "192k", "320k": "320k", "256k": "256k", "192k": "192k", "128k": "128k"}
+                    aac_br = br_map.get((audio_quality or "best").lower(), "192k")
+                    ydl_opts["postprocessor_args"] = {"merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", aac_br]}
 
             elif target_fmt_upper == "MKV":
                 if clean_res:
@@ -439,7 +454,10 @@ class DownloaderEngine:
                     return final_path, verification
 
                 elif mode == "audio":
-                    final_ext = target_format.lower()
+                    if target_format.upper() == "M4A" and (audio_codec or "").lower() in ("mp4", "mp4_audio"):
+                        final_ext = "mp4"
+                    else:
+                        final_ext = target_format.lower()
                     final_path = get_unique_filename(output_dir / f"{title_clean}.{final_ext}")
 
                     if progress_callback:
@@ -450,8 +468,13 @@ class DownloaderEngine:
                         output_path=final_path,
                         target_format=target_format,
                         quality=audio_quality,
+                        audio_codec=audio_codec or None,
                         progress_callback=lambda p, msg: progress_callback({"status": "converting", "percentage": p, "message": msg}) if progress_callback else None,
-                        cancel_check=cancel_check
+                        cancel_check=cancel_check,
+                        sample_rate=sample_rate if target_format.upper() in ("WAV", "FLAC") else None,
+                        channels=channels,
+                        bit_depth=bit_depth,
+                        flac_level=flac_level
                     )
 
                     try:
@@ -469,65 +492,96 @@ class DownloaderEngine:
                     # Check stream completeness with ffprobe
                     probe_raw = self.ffmpeg_engine.probe_media(raw_downloaded)
                     raw_ext = raw_downloaded.suffix.lower().lstrip(".")
+                    req_vcodec = (video_codec or "h264").lower()
+                    req_acodec = (audio_codec or "").lower()
+                    actual_vcodec = probe_raw.video_stream.codec_name.lower() if probe_raw.video_stream else ""
+                    actual_acodec = probe_raw.audio_stream.codec_name.lower() if probe_raw.audio_stream else ""
 
-                    # Case 1: Downloaded file is already the requested container (e.g. .mp4)
-                    if raw_ext == ext:
-                        audio_codec = probe_raw.audio_stream.codec_name.lower() if probe_raw.audio_stream else ""
+                    # Determine if user explicitly requested a different video codec than the downloaded stream
+                    codec_aliases = {
+                        "h264": {"h264", "avc1", "avc"},
+                        "hevc": {"hevc", "h265", "hev1", "hvc1"},
+                        "av1": {"av1", "av01"},
+                    }
+                    needs_video_transcode = (
+                        req_vcodec in codec_aliases
+                        and actual_vcodec
+                        and actual_vcodec not in codec_aliases[req_vcodec]
+                        and not (ext == "mkv" and req_vcodec == "copy")
+                    )
+                    # Determine if audio needs transcode to satisfy requested audio_codec or MP4 compatibility
+                    br_map = {"best": "192k", "320k": "320k", "256k": "256k", "192k": "192k", "128k": "128k"}
+                    br_bps_map = {"320k": 320000, "256k": 256000, "192k": 192000, "128k": 128000}
+                    aq_lower = (audio_quality or "best").lower()
+                    aac_br = br_map.get(aq_lower, "192k")
+                    merger_encoded_audio = bool(postprocessor_files and ext == "mp4" and req_acodec != "copy")
+                    needs_audio_transcode = False
+                    if probe_raw.has_audio:
+                        if req_acodec == "flac" and actual_acodec != "flac":
+                            needs_audio_transcode = True
+                        elif req_acodec == "aac" and not merger_encoded_audio:
+                            if actual_acodec != "aac":
+                                needs_audio_transcode = True
+                            elif aq_lower in br_bps_map:
+                                src_bps = probe_raw.audio_stream.bit_rate if probe_raw.audio_stream else 0
+                                target_bps = br_bps_map[aq_lower]
+                                if src_bps <= 0 or abs(src_bps - target_bps) / float(target_bps) > 0.15:
+                                    needs_audio_transcode = True
+                        elif not req_acodec and ext == "mp4" and actual_acodec not in ("aac", "mp3"):
+                            needs_audio_transcode = True
 
-                        # If audio is already AAC, MP3, or M4A (or video has no audio):
-                        # ZERO transcode needed! Direct instant file move!
-                        if not probe_raw.has_audio or audio_codec in ("aac", "mp3"):
-                            if final_path.exists():
-                                final_path.unlink()
-                            shutil.move(str(raw_downloaded), str(final_path))
-                        else:
-                            # Audio is Opus/Vorbis: Fast remux (copy video track, transcode ONLY audio in 1-2 sec)
-                            if progress_callback:
-                                progress_callback({"status": "converting", "message": "正在快速封裝音訊串流 (影像無損拷貝)..."})
-                            fast_remux_cmd = [
-                                self.ffmpeg_engine.ffmpeg_path, "-y",
-                                "-i", str(raw_downloaded),
-                                "-c:v", "copy",
-                                "-c:a", "aac", "-b:a", "192k",
-                                "-movflags", "+faststart",
-                                str(final_path)
-                            ]
-                            try:
-                                self.ffmpeg_engine._run_ffmpeg_with_progress(
-                                    fast_remux_cmd,
-                                    total_duration=probe_raw.duration,
-                                    progress_callback=lambda p, msg: progress_callback({"status": "converting", "percentage": p, "message": msg}) if progress_callback else None,
-                                    cancel_check=cancel_check
-                                )
-                                raw_downloaded.unlink()
-                            except Exception:
-                                # Fallback to convert_media
-                                self.ffmpeg_engine.convert_media(
-                                    input_path=raw_downloaded,
-                                    output_path=final_path,
-                                    target_format=target_format,
-                                    quality="best",
-                                    progress_callback=lambda p, msg: progress_callback({"status": "converting", "percentage": p, "message": msg}) if progress_callback else None,
-                                    cancel_check=cancel_check
-                                )
-                                try:
-                                    raw_downloaded.unlink()
-                                except Exception:
-                                    pass
-                    else:
-                        # Case 2: Container mismatch (e.g. webm/mkv -> mp4)
-                        # Try fast remux with -c:v copy first!
+                    # Case 1: Video codec explicitly requires GPU/CPU transcoding
+                    if needs_video_transcode:
+                        gpu_info = self.ffmpeg_engine.detect_gpu_acceleration()
+                        badge = f" (⚡ {gpu_info.name})" if gpu_info.has_gpu else " (多核心 CPU)"
                         if progress_callback:
-                            progress_callback({"status": "converting", "message": f"正在封裝至 {ext.upper()} 容器..."})
+                            progress_callback({"status": "converting", "message": f"正在以高速{badge}編碼 {req_vcodec.upper()} {ext.upper()}..."})
+                        self.ffmpeg_engine.convert_media(
+                            input_path=raw_downloaded,
+                            output_path=final_path,
+                            target_format=target_format,
+                            quality=audio_quality,
+                            progress_callback=lambda p, msg: progress_callback({"status": "converting", "percentage": p, "message": msg}) if progress_callback else None,
+                            cancel_check=cancel_check,
+                            video_codec=req_vcodec,
+                            audio_codec=req_acodec or ("copy" if ext == "mkv" else "aac"),
+                        )
+                        try:
+                            raw_downloaded.unlink()
+                        except Exception:
+                            pass
+
+                    # Case 2: Downloaded file is already the requested container & video codec matches
+                    elif raw_ext == ext and not needs_audio_transcode:
+                        # ZERO transcode needed! Direct instant file move!
+                        if final_path.exists():
+                            final_path.unlink()
+                        shutil.move(str(raw_downloaded), str(final_path))
+
+                    else:
+                        # Case 3: Fast stream-copy remux (or audio-only transcode while copying video track)
+                        if progress_callback:
+                            progress_callback({"status": "converting", "message": f"正在快速封裝至 {ext.upper()} (影像無損拷貝)..."})
+
+                        if req_acodec == "copy":
+                            a_cmd = ["-c:a", "copy"]
+                        elif req_acodec == "flac":
+                            a_cmd = ["-c:a", "flac", "-compression_level", str(max(0, min(8, flac_level)))]
+                        elif req_acodec == "aac" or ext == "mp4":
+                            a_cmd = ["-c:a", "aac", "-b:a", aac_br]
+                        else:
+                            a_cmd = ["-c:a", "copy"]
 
                         fast_remux_cmd = [
                             self.ffmpeg_engine.ffmpeg_path, "-y",
                             "-i", str(raw_downloaded),
                             "-c:v", "copy",
-                            "-c:a", "aac" if ext == "mp4" else "copy",
-                            "-movflags", "+faststart",
-                            str(final_path)
+                            *a_cmd,
                         ]
+                        if ext in ("mp4", "mov"):
+                            fast_remux_cmd.extend(["-movflags", "+faststart"])
+                        fast_remux_cmd.append(str(final_path))
+
                         remux_success = False
                         try:
                             self.ffmpeg_engine._run_ffmpeg_with_progress(
@@ -554,9 +608,11 @@ class DownloaderEngine:
                                 input_path=raw_downloaded,
                                 output_path=final_path,
                                 target_format=target_format,
-                                quality="best",
+                                quality=audio_quality,
                                 progress_callback=lambda p, msg: progress_callback({"status": "converting", "percentage": p, "message": msg}) if progress_callback else None,
-                                cancel_check=cancel_check
+                                cancel_check=cancel_check,
+                                video_codec=req_vcodec,
+                                audio_codec=req_acodec or ("copy" if ext == "mkv" else "aac"),
                             )
                             try:
                                 raw_downloaded.unlink()

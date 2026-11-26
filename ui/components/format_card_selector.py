@@ -1,7 +1,7 @@
 """
-Card-based Format Selector Component for MMD Audio Downloader.
-Implements modern Windows 11 Fluent card selection for WAV, MP3, MP4, FLAC, M4A
-matching reference 02_download_view.png 1:1.
+Editorial Card-based Format Selector Component for MMD Audio Downloader.
+Uses a spacious 3x2 grid layout so format titles, Chinese tags, and quality specs
+are never truncated or cramped, styled after the Nyanko-Sama editorial palette.
 """
 
 from typing import Dict, List, Optional
@@ -9,19 +9,22 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from ui.theme import ThemeManager, adjust_color, get_contrast_text_color, hex_to_rgb
+from ui.icons import render_svg_pixmap
+from ui.theme import ThemeManager, get_display_font_family, hex_to_rgb
 
 
 FORMAT_DEFINITIONS = [
     {
         "key": "WAV",
-        "icon": "·|·",
+        "icon_name": "waveform",
         "title": "WAV",
         "tag": "MMD 專用音訊",
         "meta": "PCM 16-bit · 44.1 kHz",
@@ -30,46 +33,46 @@ FORMAT_DEFINITIONS = [
     },
     {
         "key": "MP3",
-        "icon": "♫",
+        "icon_name": "music",
         "title": "MP3",
-        "tag": "一般音樂",
+        "tag": "一般音樂格式",
         "meta": "最高 320 kbps",
         "is_video": False,
         "is_mmd": False,
     },
     {
         "key": "MP4",
-        "icon": "🎞",
+        "icon_name": "film",
         "title": "MP4",
-        "tag": "完整影片",
-        "meta": "影音 + 音訊",
+        "tag": "完整影片下載",
+        "meta": "H.264 / HEVC + AAC",
         "is_video": True,
         "is_mmd": False,
     },
     {
         "key": "FLAC",
-        "icon": "◈",
+        "icon_name": "disc",
         "title": "FLAC",
-        "tag": "無損音訊",
-        "meta": "高音質 · 檔案更小",
+        "tag": "無損高解析音訊",
+        "meta": "原音保留 · 體積精簡",
         "is_video": False,
         "is_mmd": False,
     },
     {
         "key": "M4A",
-        "icon": "♫",
+        "icon_name": "music",
         "title": "M4A",
-        "tag": "蘋果相容",
-        "meta": "AAC 高音質 · 容量省",
+        "tag": "蘋果裝置相容",
+        "meta": "AAC 高音質 · 省空間",
         "is_video": False,
         "is_mmd": False,
     },
     {
         "key": "MKV",
-        "icon": "🎬",
+        "icon_name": "film",
         "title": "MKV",
-        "tag": "多軌影片",
-        "meta": "高畫質，支援多聲軌",
+        "tag": "多軌高畫質影片",
+        "meta": "無損封裝 · 支援多音軌",
         "is_video": True,
         "is_mmd": False,
     },
@@ -77,7 +80,7 @@ FORMAT_DEFINITIONS = [
 
 
 class FormatCard(QFrame):
-    """Individual clickable format card matching 02_download_view.png."""
+    """Individual clickable editorial format card with crisp vector icon and checkmark."""
 
     clicked = Signal(str)
 
@@ -88,7 +91,8 @@ class FormatCard(QFrame):
         self.is_selected = False
         self._is_hovered = False
 
-        self.setFixedHeight(80)
+        self.setMinimumHeight(88)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
 
@@ -97,37 +101,41 @@ class FormatCard(QFrame):
         self.setAutoFillBackground(False)
 
         self._setup_ui()
-        ThemeManager().theme_changed.connect(lambda *_: self.update_style())
 
     def _setup_ui(self):
-        h_layout = QHBoxLayout(self)
-        h_layout.setContentsMargins(12, 8, 28, 8)
-        h_layout.setSpacing(8)
+        v_layout = QVBoxLayout(self)
+        v_layout.setContentsMargins(14, 11, 34, 11)
+        v_layout.setSpacing(3)
 
-        # Left Icon
-        self.icon_label = QLabel(self.info.get("icon", "♫"))
-        self.icon_label.setFixedWidth(24)
+        # Row 1: Vector Icon + Large Display Format Code
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(8)
+
+        self.icon_label = QLabel()
+        self.icon_label.setFixedSize(20, 20)
         self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon_label.setStyleSheet("font-size: 16px; background: transparent;")
-        h_layout.addWidget(self.icon_label)
-
-        # Text Column
-        text_layout = QVBoxLayout()
-        text_layout.setContentsMargins(0, 0, 0, 0)
-        text_layout.setSpacing(2)
-        text_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        top_row.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.title_label = QLabel(self.info["title"])
-        self.title_label.setFixedHeight(20)
-        self.tag_label = QLabel(self.info["tag"])
-        self.tag_label.setFixedHeight(16)
-        self.meta_label = QLabel(self.info["meta"])
-        self.meta_label.setFixedHeight(14)
+        top_row.addWidget(self.title_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        text_layout.addWidget(self.title_label)
-        text_layout.addWidget(self.tag_label)
-        text_layout.addWidget(self.meta_label)
-        h_layout.addLayout(text_layout, 1)
+        if self.info.get("is_mmd"):
+            self.mmd_pill = QLabel("MMD")
+            top_row.addWidget(self.mmd_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            self.mmd_pill = None
+
+        top_row.addStretch(1)
+        v_layout.addLayout(top_row)
+
+        # Row 2: Traditional Chinese Tag
+        self.tag_label = QLabel(self.info["tag"])
+        v_layout.addWidget(self.tag_label)
+
+        # Row 3: Concise Spec Meta
+        self.meta_label = QLabel(self.info["meta"])
+        v_layout.addWidget(self.meta_label)
 
         self.update_style()
 
@@ -158,35 +166,51 @@ class FormatCard(QFrame):
                 return
             tm = ThemeManager()
             dark = tm.is_dark()
-            accent = tm.accent_color
+            t = tm.tokens()
+            disp = get_display_font_family()
 
             if dark:
                 if self.is_selected:
                     title_col = "#FFFFFF"
-                    tag_col = "#E8EDF4"
-                    meta_col = "#A3AAB8"
-                    icon_col = accent
+                    tag_col = t["text_primary"]
+                    meta_col = t["text_secondary"]
+                    icon_col = t["accent_title"]
                 else:
-                    title_col = "#F2F3F5"
-                    tag_col = "#C2C8D4"
-                    meta_col = "#828B9C"
-                    icon_col = "#8E95A5"
+                    title_col = t["text_primary"]
+                    tag_col = t["text_secondary"]
+                    meta_col = t["text_muted"]
+                    icon_col = t["text_muted"]
             else:
                 if self.is_selected:
-                    title_col = "#061814"
-                    tag_col = "#0D2620"
-                    meta_col = "#38524B"
-                    icon_col = adjust_color(accent, 0.75)
+                    title_col = t["accent_title"]
+                    tag_col = "#262524"
+                    meta_col = "#514347"
+                    icon_col = t["accent"]
                 else:
                     title_col = "#181A20"
-                    tag_col = "#383E4C"
-                    meta_col = "#656D7E"
-                    icon_col = "#7E8594"
+                    tag_col = "#46423E"
+                    meta_col = t["text_secondary"]
+                    icon_col = t["text_muted"]
 
-            self.icon_label.setStyleSheet(f"font-size: 16px; color: {icon_col}; background: transparent; padding: 0px;")
-            self.title_label.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {title_col}; background: transparent; padding: 0px;")
-            self.tag_label.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {tag_col}; background: transparent; padding: 0px;")
-            self.meta_label.setStyleSheet(f"font-size: 10px; color: {meta_col}; background: transparent; padding: 0px;")
+            self.icon_label.setPixmap(render_svg_pixmap(self.info.get("icon_name", "music"), icon_col, 18))
+            self.icon_label.setStyleSheet("background: transparent;")
+            self.title_label.setStyleSheet(
+                f'font-family: "{disp}", "Arial Narrow", sans-serif; '
+                f"font-size: 20px; font-weight: 700; letter-spacing: 1px; "
+                f"color: {title_col}; background: transparent; padding: 0px;"
+            )
+            self.tag_label.setStyleSheet(
+                f"font-size: 12.5px; font-weight: 600; color: {tag_col}; background: transparent; padding: 0px;"
+            )
+            self.meta_label.setStyleSheet(
+                f"font-size: 11.5px; color: {meta_col}; background: transparent; padding: 0px;"
+            )
+            if self.mmd_pill is not None:
+                self.mmd_pill.setStyleSheet(
+                    f'font-family: "{disp}", sans-serif; font-size: 10.5px; font-weight: 700; '
+                    f"letter-spacing: 1px; padding: 1px 6px; border-radius: 3px; "
+                    f"background-color: {t['accent']}; color: {t['accent_text']};"
+                )
             self.update()
         except (RuntimeError, AttributeError):
             pass
@@ -197,60 +221,53 @@ class FormatCard(QFrame):
 
         w = self.width()
         h = self.height()
-        radius = 8
+        radius = 6
 
         tm = ThemeManager()
-        dark = tm.is_dark()
-        accent = tm.accent_color
-        r, g, b = hex_to_rgb(accent)
+        t = tm.tokens()
+        r, g, b = hex_to_rgb(t["accent"])
 
-        # Background and Border
         path = QPainterPath()
         path.addRoundedRect(1, 1, w - 2, h - 2, radius, radius)
 
-        if dark:
-            if self.is_selected:
-                # Dark teal tint with bright accent border
-                bg_color = QColor(16, 36, 36)
-                border_pen = QPen(QColor(r, g, b), 1.8)
-            elif self._is_hovered:
-                bg_color = QColor(32, 38, 48)
-                border_pen = QPen(QColor(60, 68, 84), 1.2)
-            else:
-                bg_color = QColor(24, 28, 36)
-                border_pen = QPen(QColor(44, 50, 64), 1.0)
+        if self.is_selected:
+            bg_color = QColor(t["accent_soft"])
+            border_pen = QPen(QColor(r, g, b), 1.8)
+        elif self._is_hovered:
+            bg_color = QColor(t["bg_hover"])
+            border_pen = QPen(QColor(t["border_strong"]), 1.2)
         else:
-            if self.is_selected:
-                bg_color = QColor(234, 250, 246)
-                border_pen = QPen(QColor(r, g, b), 1.8)
-            elif self._is_hovered:
-                bg_color = QColor(242, 245, 250)
-                border_pen = QPen(QColor(180, 186, 198), 1.2)
-            else:
-                bg_color = QColor(255, 255, 255)
-                border_pen = QPen(QColor(216, 221, 232), 1.0)
+            bg_color = QColor(t["bg_card"])
+            border_pen = QPen(QColor(t["border"]), 1.0)
 
         painter.fillPath(path, bg_color)
         painter.setPen(border_pen)
         painter.drawPath(path)
 
-        # Draw Indicator Circle (Top-Right)
+        # Top-right radio / check indicator
         circle_x = w - 18
         circle_y = 18
-        circle_r = 7.0
+        circle_r = 7.5
 
         if self.is_selected:
-            # Accent circle with inner checkmark
             painter.setBrush(QBrush(QColor(r, g, b)))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(QPointF(circle_x, circle_y), circle_r, circle_r)
 
-            check_col = QColor(get_contrast_text_color(accent))
-            painter.setPen(QPen(check_col, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            painter.drawLine(int(circle_x - 3.5), int(circle_y), int(circle_x - 1), int(circle_y + 2.5))
-            painter.drawLine(int(circle_x - 1), int(circle_y + 2.5), int(circle_x + 3.5), int(circle_y - 2.5))
+            check_col = QColor(t["accent_text"])
+            painter.setPen(
+                QPen(
+                    check_col,
+                    1.8,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+            )
+            painter.drawLine(int(circle_x - 3.2), int(circle_y + 0.2), int(circle_x - 0.8), int(circle_y + 2.6))
+            painter.drawLine(int(circle_x - 0.8), int(circle_y + 2.6), int(circle_x + 3.4), int(circle_y - 2.4))
         else:
-            ring_color = QColor(74, 82, 96) if dark else QColor(176, 182, 196)
+            ring_color = QColor(t["border_strong"])
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(ring_color, 1.4))
             painter.drawEllipse(QPointF(circle_x, circle_y), circle_r, circle_r)
@@ -259,9 +276,9 @@ class FormatCard(QFrame):
 
 
 class FormatCardSelector(QWidget):
-    """Container grouping all format cards in a sleek horizontal row."""
+    """Container grouping format cards in a clean, non-cramped 3-column grid."""
 
-    format_changed = Signal(str)  # emits format key ("WAV", "MP3", "MP4", etc.)
+    format_changed = Signal(str)
 
     def __init__(
         self,
@@ -278,23 +295,23 @@ class FormatCardSelector(QWidget):
         ThemeManager().theme_changed.connect(self._on_theme_changed)
 
     def _setup_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(6)
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
 
-        # 5 Cards in a Single Horizontal Row matching 02_download_view.png
-        cards_layout = QHBoxLayout()
-        cards_layout.setContentsMargins(0, 0, 0, 0)
-        cards_layout.setSpacing(10)
+        items = [item for item in FORMAT_DEFINITIONS if item["key"] in self.allowed_formats]
+        cols = 3 if len(items) > 3 else max(1, len(items))
 
-        for item in FORMAT_DEFINITIONS:
-            if item["key"] in self.allowed_formats:
-                card = FormatCard(item, self)
-                card.clicked.connect(self._on_card_clicked)
-                self.cards[item["key"]] = card
-                cards_layout.addWidget(card, 1)
+        for idx, item in enumerate(items):
+            card = FormatCard(item, self)
+            card.clicked.connect(self._on_card_clicked)
+            self.cards[item["key"]] = card
+            row = idx // cols
+            col = idx % cols
+            grid.addWidget(card, row, col)
+            grid.setColumnStretch(col, 1)
 
-        main_layout.addLayout(cards_layout)
         self.set_format(self.selected_format)
 
     def _on_card_clicked(self, key: str):

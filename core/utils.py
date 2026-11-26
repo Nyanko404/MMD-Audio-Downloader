@@ -3,11 +3,10 @@ Utility functions for MMD Audio Downloader.
 Handles path safety, filename sanitization, size/time formatting, and system utilities.
 """
 
-import os
 import re
 import sys
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional
 
 
 # Windows reserved base filenames

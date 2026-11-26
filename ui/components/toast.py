@@ -1,13 +1,12 @@
 """
-Modern Windows 11 Fluent Toast Notification System for MMD Audio Downloader.
-Provides non-blocking, beautifully animated feedback for user actions.
+Editorial Floating Toast Notification System for MMD Audio Downloader.
+Theme-aware warm washi / deep charcoal floating notifications with crisp vector icons.
 """
 
 from enum import Enum
 from typing import Optional
 from PySide6.QtCore import (
     QEasingCurve,
-    QParallelAnimationGroup,
     QPoint,
     QPropertyAnimation,
     Qt,
@@ -24,7 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.theme import ThemeManager, get_contrast_text_color, hex_to_rgb
+from ui.icons import get_icon, render_svg_pixmap
+from ui.theme import ThemeManager
 
 
 class ToastType(Enum):
@@ -35,7 +35,7 @@ class ToastType(Enum):
 
 
 class ToastWidget(QFrame):
-    """Individual floating toast card with icon, title, description, and close button."""
+    """Floating toast card with crisp vector icon, title, description, and dismiss button."""
 
     def __init__(
         self,
@@ -43,7 +43,7 @@ class ToastWidget(QFrame):
         message: str = "",
         toast_type: ToastType = ToastType.INFO,
         duration_ms: int = 3500,
-        parent: Optional[QWidget] = None
+        parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
         self.toast_type = toast_type
@@ -56,7 +56,6 @@ class ToastWidget(QFrame):
         self._setup_ui(title, message)
         self._setup_animations()
 
-        # Auto-dismiss timer
         if duration_ms > 0:
             self.timer = QTimer(self)
             self.timer.setSingleShot(True)
@@ -64,6 +63,7 @@ class ToastWidget(QFrame):
             self.timer.start(duration_ms)
 
     def _setup_ui(self, title: str, message: str):
+        t = ThemeManager().tokens()
         self.setMinimumWidth(320)
         self.setMaximumWidth(420)
 
@@ -71,76 +71,63 @@ class ToastWidget(QFrame):
         main_layout.setContentsMargins(14, 12, 12, 12)
         main_layout.setSpacing(10)
 
-        # 1. Type Icon
-        icons = {
-            ToastType.SUCCESS: ("✓", "#00E676"),
-            ToastType.INFO: ("ℹ", ThemeManager().accent_color),
-            ToastType.WARNING: ("⚠", "#FFB300"),
-            ToastType.ERROR: ("✕", "#FF5252"),
+        type_map = {
+            ToastType.SUCCESS: ("check", t["success"]),
+            ToastType.INFO: ("info", t["accent"]),
+            ToastType.WARNING: ("info", t["warning"]),
+            ToastType.ERROR: ("close", t["danger"]),
         }
-        icon_char, self.accent_col = icons.get(self.toast_type, ("ℹ", ThemeManager().accent_color))
+        icon_name, self.accent_col = type_map.get(self.toast_type, ("info", t["accent"]))
 
-        self.icon_label = QLabel(icon_char)
+        self.icon_label = QLabel()
         self.icon_label.setFixedSize(26, 26)
         self.icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.icon_label.setStyleSheet(f"""
-            background-color: {self.accent_col};
-            color: #FFFFFF;
-            font-size: 14px;
-            font-weight: bold;
-            border-radius: 13px;
-        """)
+        self.icon_label.setPixmap(render_svg_pixmap(icon_name, "#F5F1EC", 14))
+        self.icon_label.setStyleSheet(
+            f"background-color: {self.accent_col}; border-radius: 13px;"
+        )
         main_layout.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
 
-        # 2. Text layout
         text_layout = QVBoxLayout()
         text_layout.setContentsMargins(0, 0, 0, 0)
         text_layout.setSpacing(2)
 
         self.title_lbl = QLabel(title)
-        self.title_lbl.setStyleSheet("font-weight: bold; font-size: 13px;")
+        self.title_lbl.setStyleSheet(
+            f"font-weight: 700; font-size: 13px; color: {t['text_primary']}; background: transparent;"
+        )
         self.title_lbl.setWordWrap(True)
         text_layout.addWidget(self.title_lbl)
 
+        self.msg_lbl = None
         if message:
             self.msg_lbl = QLabel(message)
-            self.msg_lbl.setStyleSheet("font-size: 12px; color: #8A94A6;")
+            self.msg_lbl.setStyleSheet(
+                f"font-size: 12px; color: {t['text_secondary']}; background: transparent;"
+            )
             self.msg_lbl.setWordWrap(True)
             text_layout.addWidget(self.msg_lbl)
 
         main_layout.addLayout(text_layout, 1)
 
-        # 3. Dismiss button
-        self.close_btn = QPushButton("✕")
+        self.close_btn = QPushButton()
         self.close_btn.setFixedSize(22, 22)
-        self.close_btn.setStyleSheet("""
-            QPushButton {
-                background: transparent;
-                border: none;
-                color: #8C95A6;
-                font-size: 12px;
-                font-weight: bold;
-                border-radius: 4px;
-                padding: 0px;
-                min-height: 0px;
-            }
-            QPushButton:hover {
-                background-color: rgba(150, 150, 150, 0.2);
-                color: #FFFFFF;
-            }
-        """)
+        self.close_btn.setIcon(get_icon("close", t["text_muted"], 12))
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.setStyleSheet(
+            f"QPushButton {{ background: transparent; border: none; border-radius: 4px; padding: 0px; min-height: 0px; }}"
+            f"QPushButton:hover {{ background-color: {t['bg_hover']}; }}"
+        )
         self.close_btn.clicked.connect(self.fade_out_and_close)
         main_layout.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
 
     def _setup_animations(self):
-        # Opacity effect
         self.opacity_effect = QGraphicsOpacityEffect(self)
         self.opacity_effect.setOpacity(0.0)
         self.setGraphicsEffect(self.opacity_effect)
 
-        # Fade in animation
         self.fade_in_anim = QPropertyAnimation(self.opacity_effect, b"opacity")
-        self.fade_in_anim.setDuration(220)
+        self.fade_in_anim.setDuration(200)
         self.fade_in_anim.setStartValue(0.0)
         self.fade_in_anim.setEndValue(1.0)
         self.fade_in_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -149,37 +136,53 @@ class ToastWidget(QFrame):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        tm = ThemeManager()
-        dark = tm.is_dark()
-
+        t = ThemeManager().tokens()
         w = self.width()
         h = self.height()
+
         path = QPainterPath()
-        path.addRoundedRect(1, 1, w - 2, h - 2, 10, 10)
+        path.addRoundedRect(1, 1, w - 2, h - 2, 6, 6)
 
-        # Opaque surface
-        bg_col = QColor(30, 34, 44) if dark else QColor(255, 255, 255)
-        border_col = QColor(55, 62, 78) if dark else QColor(215, 220, 230)
-
-        painter.fillPath(path, bg_col)
-        painter.setPen(QPen(border_col, 1.2))
+        painter.fillPath(path, QColor(t["bg_card"]))
+        painter.setPen(QPen(QColor(t["border_strong"]), 1.2))
         painter.drawPath(path)
 
-        super().paintEvent(event)
+        # Crisp left rose/status accent bar
+        bar_path = QPainterPath()
+        bar_path.addRoundedRect(1, 1, 4, h - 2, 2, 2)
+        painter.fillPath(bar_path, QColor(self.accent_col))
+        painter.end()
 
     def show_animated(self, target_pos: QPoint):
         self.move(target_pos)
         self.show()
+        self.raise_()
         self.fade_in_anim.start()
 
     def fade_out_and_close(self):
+        if getattr(self, "_closing", False):
+            return
+        self._closing = True
         self.fade_out_anim = QPropertyAnimation(self.opacity_effect, b"opacity")
-        self.fade_out_anim.setDuration(180)
+        self.fade_out_anim.setDuration(160)
         self.fade_out_anim.setStartValue(self.opacity_effect.opacity())
         self.fade_out_anim.setEndValue(0.0)
         self.fade_out_anim.setEasingCurve(QEasingCurve.Type.InCubic)
         self.fade_out_anim.finished.connect(self.close)
         self.fade_out_anim.start()
+
+
+def _is_toast_visible(toast: ToastWidget) -> bool:
+    try:
+        from shiboken6 import isValid
+        if not isValid(toast):
+            return False
+    except Exception:
+        pass
+    try:
+        return bool(toast.isVisible())
+    except RuntimeError:
+        return False
 
 
 class ToastManager:
@@ -188,39 +191,54 @@ class ToastManager:
     _active_toasts: list[ToastWidget] = []
 
     @classmethod
+    def _prune_toasts(cls):
+        cls._active_toasts = [t for t in cls._active_toasts if _is_toast_visible(t)]
+
+    @classmethod
+    def clear_all(cls):
+        for t in list(cls._active_toasts):
+            try:
+                if _is_toast_visible(t):
+                    t.close()
+            except RuntimeError:
+                pass
+        cls._active_toasts.clear()
+
+    @classmethod
     def show_toast(
         cls,
         parent: QWidget,
         title: str,
         message: str = "",
         toast_type: ToastType = ToastType.INFO,
-        duration_ms: int = 3500
+        duration_ms: int = 3500,
     ) -> ToastWidget:
-        # Clean dead toasts
-        cls._active_toasts = [t for t in cls._active_toasts if t.isVisible()]
+        cls._prune_toasts()
+
+        # Attach to top-level window when available so toasts never clip inside scroll areas
+        host = parent.window() if (parent and parent.window()) else parent
 
         toast = ToastWidget(
             title=title,
             message=message,
             toast_type=toast_type,
             duration_ms=duration_ms,
-            parent=parent
+            parent=host,
         )
         toast.adjustSize()
 
-        # Compute position in bottom-right corner
         margin_x = 24
         margin_y = 24
         spacing = 10
 
-        parent_geo = parent.geometry()
-        x = parent.width() - toast.width() - margin_x
-        y = parent.height() - toast.height() - margin_y
+        x = host.width() - toast.width() - margin_x
+        y = host.height() - toast.height() - margin_y
 
-        # Stack upwards if multiple toasts
         for existing in cls._active_toasts:
-            y -= (existing.height() + spacing)
+            if existing.parentWidget() is host:
+                y -= (existing.height() + spacing)
 
-        toast.show_animated(QPoint(max(10, x), max(10, y)))
+        toast.destroyed.connect(lambda _obj=None: cls._prune_toasts())
+        toast.show_animated(QPoint(max(12, x), max(12, y)))
         cls._active_toasts.append(toast)
         return toast
