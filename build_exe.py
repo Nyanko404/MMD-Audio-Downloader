@@ -1,7 +1,7 @@
 """
 Automated PyInstaller Build Script for MMD Audio Downloader.
-Packages the complete standalone Windows portable distribution with bundled
-FFmpeg, ffprobe, yt-dlp, and assets.
+Packages a complete standalone single-file Windows executable (.exe) with bundled
+FFmpeg, ffprobe, yt-dlp, fonts, and vector assets.
 """
 
 import shutil
@@ -23,9 +23,9 @@ def build():
     dist_dir = root_dir / "dist"
     app_name = "MMD_Audio_Downloader"
 
-    print("==================================================")
-    print("  MMD Audio Downloader - Building Windows Release  ")
-    print("==================================================")
+    print("=========================================================")
+    print("  MMD Audio Downloader - Building Standalone Single EXE  ")
+    print("=========================================================")
 
     # 1. Terminate any running instances to avoid Windows file lock errors
     if sys.platform == "win32":
@@ -46,15 +46,24 @@ def build():
     if not ffmpeg_bin.exists() or not ffprobe_bin.exists():
         raise FileNotFoundError("找不到 bin/ffmpeg.exe 或 bin/ffprobe.exe，請先放入 bin 資料夾中！")
 
-    # 3. PyInstaller Command Arguments
+    # Clean obsolete onedir output folder if present
+    old_onedir = dist_dir / app_name
+    if old_onedir.is_dir():
+        print(f"[Build] 移除舊版資料夾式打包目錄: {old_onedir}")
+        shutil.rmtree(old_onedir, ignore_errors=True)
+
+    # 3. PyInstaller Command Arguments (--onefile standalone executable)
     cmd = [
         sys.executable, "-m", "PyInstaller",
         "--noconfirm",
         "--clean",
+        "--onefile",
         "--windowed",  # No console window for GUI
         f"--name={app_name}",
         f"--icon={str(icon_path)}",
         f"--add-data={str(root_dir / 'assets')};assets",
+        f"--add-binary={str(ffmpeg_bin)};bin",
+        f"--add-binary={str(ffprobe_bin)};bin",
         # Explicit hidden imports
         "--hidden-import=PySide6.QtCore",
         "--hidden-import=PySide6.QtWidgets",
@@ -69,37 +78,19 @@ def build():
         str(root_dir / "main.py")
     ]
 
-    print("[Build] 正在執行 PyInstaller 打包程式...")
+    print("[Build] 正在執行 PyInstaller 單檔打包程式 (含內嵌 FFmpeg 與字型圖示資源)...")
     subprocess.run(cmd, check=True)
 
-    # 3. Post-build step: Copy bin/ directory into dist folder
-    dist_app_dir = dist_dir / app_name
-    target_bin_dir = dist_app_dir / "bin"
-    target_bin_dir.mkdir(parents=True, exist_ok=True)
-
-    print(f"[Build] 正在複製 FFmpeg & ffprobe 至 {target_bin_dir}...")
-    shutil.copy2(ffmpeg_bin, target_bin_dir / "ffmpeg.exe")
-    shutil.copy2(ffprobe_bin, target_bin_dir / "ffprobe.exe")
-
-    # Copy assets directly into dist root as well
-    print(f"[Build] 正在複製 assets 資料夾至 {dist_app_dir / 'assets'}...")
-    shutil.copytree(root_dir / "assets", dist_app_dir / "assets", dirs_exist_ok=True)
-
-    # Copy README and license/info into dist
-    readme_path = root_dir / "README.md"
-    if readme_path.exists():
-        shutil.copy2(readme_path, dist_app_dir / "README.md")
-
     # 4. Verification of output
-    exe_path = dist_app_dir / f"{app_name}.exe"
-    if not exe_path.exists():
+    exe_path = dist_dir / f"{app_name}.exe"
+    if not exe_path.is_file():
         raise RuntimeError(f"打包完成但未找到主程式: {exe_path}")
 
-    print("\n==================================================")
-    print("  [SUCCESS] Windows Portable Build Complete!       ")
-    print(f"  EXE Path: {exe_path}")
-    print(f"  Dist Folder: {dist_app_dir}")
-    print("==================================================")
+    size_mb = exe_path.stat().st_size / (1024 * 1024)
+    print("\n=========================================================")
+    print("  [SUCCESS] Windows Standalone Single-File EXE Complete! ")
+    print(f"  EXE Path: {exe_path} ({size_mb:.1f} MB)")
+    print("=========================================================")
 
 
 if __name__ == "__main__":

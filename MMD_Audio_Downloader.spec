@@ -4,7 +4,7 @@
 a = Analysis(
     ['E:/MMD Audio Downloader/main.py'],
     pathex=[],
-    binaries=[],
+    binaries=[('E:/MMD Audio Downloader/bin/ffmpeg.exe', 'bin'), ('E:/MMD Audio Downloader/bin/ffprobe.exe', 'bin')],
     datas=[('E:/MMD Audio Downloader/assets', 'assets')],
     hiddenimports=['PySide6.QtCore', 'PySide6.QtWidgets', 'PySide6.QtGui', 'PySide6.QtSvg', 'PySide6.QtMultimedia', 'yt_dlp', 'yt_dlp.extractor', 'yt_dlp.extractor._extractors', 'yt_dlp.downloader', 'yt_dlp.postprocessor'],
     hookspath=[],
@@ -19,13 +19,16 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
+    a.binaries,
+    a.datas,
     [],
-    exclude_binaries=True,
     name='MMD_Audio_Downloader',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
+    upx_exclude=[],
+    runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -33,13 +36,4 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=['E:/MMD Audio Downloader/assets/app_icon.ico'],
-)
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    name='MMD_Audio_Downloader',
 )
