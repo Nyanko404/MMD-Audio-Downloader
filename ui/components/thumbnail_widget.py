@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from core.i18n import I18nManager, tr
 from ui.icons import render_svg_pixmap
 from ui.theme import ThemeManager, get_display_font_family
 
@@ -84,7 +85,8 @@ class ThumbnailWidget(QFrame):
         self._state = "placeholder"
 
         self._setup_ui()
-        ThemeManager().theme_changed.connect(lambda *_: self._apply_theme())
+        ThemeManager().theme_changed.connect(self._on_theme_changed)
+        I18nManager().language_changed.connect(self._on_language_changed)
         self.show_placeholder()
 
     def _setup_ui(self):
@@ -99,11 +101,11 @@ class ThumbnailWidget(QFrame):
         self.status_icon.setFixedSize(28, 28)
         self.status_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.status_text = QLabel("等待影片解析...")
+        self.status_text = QLabel(tr("dl.thumb_wait"))
         self.status_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_text.setWordWrap(True)
 
-        self.retry_btn = QPushButton("重試")
+        self.retry_btn = QPushButton(tr("common.retry"))
         self.retry_btn.setMaximumWidth(84)
         self.retry_btn.setFixedHeight(26)
         self.retry_btn.setVisible(False)
@@ -112,6 +114,9 @@ class ThumbnailWidget(QFrame):
         layout.addWidget(self.status_icon, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.status_text)
         layout.addWidget(self.retry_btn, 0, Qt.AlignmentFlag.AlignCenter)
+
+    def _on_theme_changed(self, _mode: str, _accent: str):
+        self._apply_theme()
 
     def _apply_theme(self):
         t = ThemeManager().tokens()
@@ -135,7 +140,7 @@ class ThumbnailWidget(QFrame):
         self._state = "loading"
         self.status_icon.setVisible(True)
         self.status_text.setVisible(True)
-        self.status_text.setText("載入縮圖中...")
+        self.status_text.setText(tr("dl.thumb_loading"))
         self.retry_btn.setVisible(False)
         self._apply_theme()
         self.update()
@@ -157,7 +162,7 @@ class ThumbnailWidget(QFrame):
             self._worker.cancel()
         self.status_icon.setVisible(True)
         self.status_text.setVisible(True)
-        self.status_text.setText("等待影片解析...")
+        self.status_text.setText(tr("dl.thumb_wait"))
         self.retry_btn.setVisible(False)
         self._apply_theme()
         self.update()
@@ -229,10 +234,19 @@ class ThumbnailWidget(QFrame):
         self._state = "failed"
         self.status_icon.setVisible(True)
         self.status_text.setVisible(True)
-        self.status_text.setText("無法載入縮圖")
+        self.status_text.setText(tr("dl.thumb_failed"))
         self.retry_btn.setVisible(True)
         self._apply_theme()
         self.update()
+
+    def _on_language_changed(self, _lang: str):
+        self.retry_btn.setText(tr("common.retry"))
+        if self._state == "placeholder":
+            self.status_text.setText(tr("dl.thumb_wait"))
+        elif self._state == "loading":
+            self.status_text.setText(tr("dl.thumb_loading"))
+        elif self._state == "failed":
+            self.status_text.setText(tr("dl.thumb_failed"))
 
     def _retry_load(self):
         if self._current_url:

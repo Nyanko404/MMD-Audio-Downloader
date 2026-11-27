@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from core.i18n import I18nManager, tr
 from core.task_manager import TaskItem, TaskStatus, TaskType
 from core.utils import format_bytes, format_speed, format_time
 from ui.icons import get_icon, render_svg_pixmap
@@ -44,8 +45,9 @@ class TaskCard(QFrame):
         self.setProperty("class", "card")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._setup_ui()
-        self.update_task(task)
+        self.retranslate()
         self.theme_mgr.theme_changed.connect(self._on_theme_changed)
+        I18nManager().language_changed.connect(self._on_language_changed)
         self._apply_theme()
 
     def _setup_ui(self):
@@ -187,8 +189,15 @@ class TaskCard(QFrame):
         t = self.theme_mgr.tokens()
         disp = get_display_font_family()
 
-        is_video = (self.task.mode == "video" or self.task.target_format.upper() in ("MP4", "MKV", "WEBM", "MOV"))
-        icon_name = "film" if is_video else ("waveform" if self.task.mode == "mmd_wav" else "music")
+        is_video = (self.task.mode == "video" or self.task.target_format.upper() in ("MP4", "MKV", "AVI", "MOV", "WEBM", "GIF"))
+        if self.task.task_type == TaskType.COMPRESS:
+            icon_name = "compress"
+        elif is_video:
+            icon_name = "film"
+        elif self.task.mode == "mmd_wav":
+            icon_name = "waveform"
+        else:
+            icon_name = "music"
         self.thumb_box.setPixmap(render_svg_pixmap(icon_name, t["accent_title"], 22))
         self.thumb_box.setStyleSheet(
             f"background-color: {t['accent_soft']}; border: 1px solid {t['accent_border']}; border-radius: 6px;"
@@ -244,7 +253,12 @@ class TaskCard(QFrame):
         self.sub_label.setToolTip(self._raw_sub)
         self._refresh_elided_texts()
 
-        self.type_badge.setText("影音下載" if task.task_type == TaskType.DOWNLOAD else "本機轉檔")
+        if task.task_type == TaskType.DOWNLOAD:
+            self.type_badge.setText(tr("tasks.type_download"))
+        elif task.task_type == TaskType.COMPRESS:
+            self.type_badge.setText(tr("tasks.type_compress"))
+        else:
+            self.type_badge.setText(tr("tasks.type_convert"))
         if task.mode == "mmd_wav":
             self.mode_badge.setText("MMD WAV")
         elif (
@@ -272,11 +286,11 @@ class TaskCard(QFrame):
             spd_str = format_speed(task.speed) if task.speed > 0 else ""
             eta_str = format_time(task.eta) if task.eta > 0 else ""
             if spd_str and eta_str:
-                self.status_label.setText(f"下載中 {pct}% · {spd_str} · 剩餘 {eta_str}")
+                self.status_label.setText(tr("tasks.status_downloading", pct=pct, spd=spd_str, eta=eta_str))
             elif task.message:
                 self.status_label.setText(task.message)
             else:
-                self.status_label.setText(f"處理中... {pct}%")
+                self.status_label.setText(tr("tasks.status_processing", pct=pct))
 
             self.play_btn.setVisible(False)
             self.open_folder_btn.setVisible(False)
@@ -294,7 +308,7 @@ class TaskCard(QFrame):
                 except Exception:
                     sz_bytes = 0
             sz_str = format_bytes(sz_bytes) if sz_bytes else ""
-            meta_parts = ["已完成"]
+            meta_parts = [tr("common.completed")]
             if finish_time:
                 meta_parts.append(finish_time)
             if sz_str:
@@ -309,15 +323,15 @@ class TaskCard(QFrame):
 
             if task.mode == "mmd_wav":
                 self.verify_pill.setVisible(True)
-                self.verify_pill.setText("MMD 驗證通過" if task.is_mmd_valid else "WAV 完成")
+                self.verify_pill.setText(tr("tasks.verify_ok") if task.is_mmd_valid else tr("tasks.verify_wav_done"))
                 self.verify_pill.setToolTip(
-                    task.verification_msg or "已驗證：16-bit Signed PCM · 44.1 kHz · Stereo WAV"
+                    task.verification_msg or tr("tasks.tip_verify")
                 )
             else:
                 self.verify_pill.setVisible(False)
 
         elif task.status in (TaskStatus.FAILED, TaskStatus.CANCELLED):
-            err_msg = task.error_message or task.message or ("已取消" if task.status == TaskStatus.CANCELLED else "失敗")
+            err_msg = task.error_message or task.message or (tr("common.cancelled") if task.status == TaskStatus.CANCELLED else tr("common.failed"))
             self.status_label.setText(err_msg)
             self.play_btn.setVisible(False)
             self.open_folder_btn.setVisible(False)
@@ -327,7 +341,7 @@ class TaskCard(QFrame):
             self.verify_pill.setVisible(False)
 
         else:
-            self.status_label.setText("佇列等候中...")
+            self.status_label.setText(tr("tasks.status_queued"))
             self.play_btn.setVisible(False)
             self.open_folder_btn.setVisible(False)
             self.retry_btn.setVisible(False)
@@ -342,24 +356,36 @@ class TaskCard(QFrame):
             self.play_clicked.emit(self.task.output_file)
 
     def _show_details(self):
+        type_map = {
+            TaskType.DOWNLOAD: tr("tasks.type_download"),
+            TaskType.COMPRESS: tr("tasks.type_compress"),
+            TaskType.CONVERT: tr("tasks.type_convert"),
+        }
+        status_map = {
+            TaskStatus.PENDING: tr("common.pending"),
+            TaskStatus.RUNNING: tr("common.running"),
+            TaskStatus.COMPLETED: tr("common.completed"),
+            TaskStatus.FAILED: tr("common.failed"),
+            TaskStatus.CANCELLED: tr("common.cancelled"),
+        }
         lines = [
-            f"任務標題：{self._raw_title}",
-            f"類型：{self.task.task_type.value}",
-            f"目標格式：{self.task.target_format} ({self.task.mode})",
-            f"狀態：{self.task.status.value} ({self.task.progress:.1f}%)",
-            f"來源：{self.task.source}",
+            tr("tasks.detail_name", val=self._raw_title),
+            tr("tasks.detail_type", val=type_map.get(self.task.task_type, self.task.task_type.value)),
+            tr("tasks.detail_format", fmt=self.task.target_format, mode=self.task.mode),
+            tr("tasks.detail_status", status=status_map.get(self.task.status, self.task.status.value), pct=self.task.progress),
+            tr("tasks.detail_source", val=self.task.source),
         ]
         if self.task.output_file:
-            lines.append(f"輸出檔案：{self.task.output_file}")
+            lines.append(tr("tasks.detail_output", val=self.task.output_file))
         if self.task.verification_msg:
-            lines.append(f"驗證資訊：{self.task.verification_msg}")
+            lines.append(tr("tasks.detail_verify", val=self.task.verification_msg))
         if self.task.media_details:
-            lines.append("\n媒體規格：")
+            lines.append(f"\n{tr('tasks.detail_specs')}")
             for k, v in self.task.media_details.items():
                 lines.append(f"  · {k}: {v}")
         if self.task.error_message:
-            lines.append(f"\n錯誤詳情：{self.task.error_message}")
-        QMessageBox.information(self, "任務詳細資訊", "\n".join(lines))
+            lines.append(f"\n{tr('tasks.detail_error', val=self.task.error_message)}")
+        QMessageBox.information(self, tr("tasks.detail_title"), "\n".join(lines))
 
     def _open_folder(self):
         folder = self.task.output_dir
@@ -376,3 +402,18 @@ class TaskCard(QFrame):
 
     def _on_theme_changed(self, mode: str, accent: str):
         self._apply_theme()
+
+    def _on_language_changed(self, _lang: str):
+        self.retranslate()
+
+    def retranslate(self):
+        self.play_btn.setText(tr("tasks.btn_play"))
+        self.play_btn.setToolTip(tr("tasks.tip_play"))
+        self.open_folder_btn.setText(tr("common.open_location"))
+        self.open_folder_btn.setToolTip(tr("tasks.tip_open"))
+        self.retry_btn.setText(tr("common.retry"))
+        self.detail_btn.setText(tr("tasks.btn_detail"))
+        self.detail_btn.setToolTip(tr("tasks.tip_detail"))
+        self.cancel_btn.setText(tr("common.cancel"))
+        self.remove_btn.setToolTip(tr("tasks.tip_remove"))
+        self.update_task(self.task)

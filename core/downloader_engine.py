@@ -17,6 +17,7 @@ import yt_dlp
 from yt_dlp.utils import DownloadCancelled
 
 from core.ffmpeg_engine import FFmpegEngine, MMDVerificationResult
+from core.i18n import tr
 from core.utils import get_unique_filename, sanitize_filename
 
 
@@ -232,7 +233,12 @@ class DownloaderEngine:
         trim_start: Optional[float] = None,
         trim_end: Optional[float] = None,
         remove_silence: bool = False,
-        normalize: bool = False
+        normalize: bool = False,
+        # Extended video / GIF / MMD AVI options
+        fps: Optional[float] = None,
+        crf: Optional[int] = None,
+        gif_colors: int = 256,
+        export_mmd_wav: bool = False,
     ) -> Tuple[Path, Optional[MMDVerificationResult]]:
         """
         Download media from URL.
@@ -263,7 +269,7 @@ class DownloaderEngine:
 
                 fn = d.get("filename", "")
                 is_audio_part = any(ext in fn.lower() for ext in [".m4a", ".opus", ".f251", ".f140", ".webm"]) and "video" in mode
-                step_prefix = "下載音軌中..." if is_audio_part else "下載中..."
+                msg_str = tr("worker.downloading_audio_pct", pct=pct) if is_audio_part else tr("worker.downloading_pct", pct=pct)
 
                 if progress_callback:
                     progress_callback({
@@ -274,7 +280,7 @@ class DownloaderEngine:
                         "speed": speed,
                         "eta": eta,
                         "filename": fn,
-                        "message": f"{step_prefix} {pct:.1f}%"
+                        "message": msg_str
                     })
 
             elif status == "finished":
@@ -286,7 +292,7 @@ class DownloaderEngine:
                         "status": "merging",
                         "percentage": 100.0,
                         "filename": fn,
-                        "message": "下載完畢，正在合併影音串流..."
+                        "message": tr("worker.merging")
                     })
 
         def ydl_postprocessor_hook(d: Dict[str, Any]):
@@ -368,6 +374,12 @@ class DownloaderEngine:
                 else:
                     ydl_opts["format"] = "bestvideo[ext=webm]+bestaudio[ext=webm]/bestvideo+bestaudio/best"
                 ydl_opts["merge_output_format"] = "webm"
+            elif target_fmt_upper in ("AVI", "MOV", "GIF"):
+                if clean_res and target_fmt_upper != "GIF":
+                    ydl_opts["format"] = f"bestvideo[height<={clean_res}]+bestaudio/best[height<={clean_res}]/best"
+                else:
+                    ydl_opts["format"] = "bestvideo+bestaudio/best"
+                ydl_opts["merge_output_format"] = "mkv"
             else:
                 ydl_opts["format"] = "bestvideo+bestaudio/best"
                 ydl_opts["merge_output_format"] = target_format.lower()
@@ -428,7 +440,7 @@ class DownloaderEngine:
                 # Post-processing by Mode:
                 if mode == "mmd_wav":
                     if progress_callback:
-                        progress_callback({"status": "converting", "message": "正在轉檔為 MMD 相容 WAV..."})
+                        progress_callback({"status": "converting", "message": tr("worker.converting_mmd_wav")})
 
                     final_path = get_unique_filename(output_dir / f"{title_clean}.wav")
 
@@ -461,7 +473,7 @@ class DownloaderEngine:
                     final_path = get_unique_filename(output_dir / f"{title_clean}.{final_ext}")
 
                     if progress_callback:
-                        progress_callback({"status": "converting", "message": f"正在轉檔為 {target_format.upper()}..."})
+                        progress_callback({"status": "converting", "message": tr("worker.converting_fmt", fmt=target_format.upper())})
 
                     self.ffmpeg_engine.convert_media(
                         input_path=raw_downloaded,
@@ -497,17 +509,23 @@ class DownloaderEngine:
                     actual_vcodec = probe_raw.video_stream.codec_name.lower() if probe_raw.video_stream else ""
                     actual_acodec = probe_raw.audio_stream.codec_name.lower() if probe_raw.audio_stream else ""
 
-                    # Determine if user explicitly requested a different video codec than the downloaded stream
+                    # Determine if user explicitly requested a different video codec, FPS, CRF, or transcode-only format
                     codec_aliases = {
                         "h264": {"h264", "avc1", "avc"},
                         "hevc": {"hevc", "h265", "hev1", "hvc1"},
                         "av1": {"av1", "av01"},
+                        "vp9": {"vp9", "vp09"},
                     }
-                    needs_video_transcode = (
+                    must_transcode_format = (
+                        ext in ("avi", "gif")
+                        or (ext == "mov" and req_vcodec.startswith("prores"))
+                        or (req_vcodec != "copy" and ((fps is not None and fps > 0) or crf is not None))
+                    )
+                    needs_video_transcode = must_transcode_format or (
                         req_vcodec in codec_aliases
                         and actual_vcodec
                         and actual_vcodec not in codec_aliases[req_vcodec]
-                        and not (ext == "mkv" and req_vcodec == "copy")
+                        and req_vcodec != "copy"
                     )
                     # Determine if audio needs transcode to satisfy requested audio_codec or MP4 compatibility
                     br_map = {"best": "192k", "320k": "320k", "256k": "256k", "192k": "192k", "128k": "128k"}
@@ -518,6 +536,12 @@ class DownloaderEngine:
                     needs_audio_transcode = False
                     if probe_raw.has_audio:
                         if req_acodec == "flac" and actual_acodec != "flac":
+                            needs_audio_transcode = True
+                        elif req_acodec == "opus" and actual_acodec != "opus":
+                            needs_audio_transcode = True
+                        elif req_acodec == "pcm" and not actual_acodec.startswith("pcm_"):
+                            needs_audio_transcode = True
+                        elif req_acodec in ("none", "an"):
                             needs_audio_transcode = True
                         elif req_acodec == "aac" and not merger_encoded_audio:
                             if actual_acodec != "aac":
@@ -530,12 +554,13 @@ class DownloaderEngine:
                         elif not req_acodec and ext == "mp4" and actual_acodec not in ("aac", "mp3"):
                             needs_audio_transcode = True
 
-                    # Case 1: Video codec explicitly requires GPU/CPU transcoding
+                    # Case 1: Video codec / format explicitly requires GPU/CPU transcoding
                     if needs_video_transcode:
                         gpu_info = self.ffmpeg_engine.detect_gpu_acceleration()
                         badge = f" (⚡ {gpu_info.name})" if gpu_info.has_gpu else " (多核心 CPU)"
                         if progress_callback:
                             progress_callback({"status": "converting", "message": f"正在以高速{badge}編碼 {req_vcodec.upper()} {ext.upper()}..."})
+                        default_ac = "none" if ext == "avi" else ("opus" if ext == "webm" else ("copy" if ext == "mkv" else "aac"))
                         self.ffmpeg_engine.convert_media(
                             input_path=raw_downloaded,
                             output_path=final_path,
@@ -544,7 +569,12 @@ class DownloaderEngine:
                             progress_callback=lambda p, msg: progress_callback({"status": "converting", "percentage": p, "message": msg}) if progress_callback else None,
                             cancel_check=cancel_check,
                             video_codec=req_vcodec,
-                            audio_codec=req_acodec or ("copy" if ext == "mkv" else "aac"),
+                            audio_codec=req_acodec or default_ac,
+                            resolution=video_quality if video_quality != "best" else "original",
+                            fps=fps,
+                            crf=crf,
+                            gif_colors=gif_colors,
+                            export_mmd_wav=export_mmd_wav,
                         )
                         try:
                             raw_downloaded.unlink()
@@ -565,8 +595,14 @@ class DownloaderEngine:
 
                         if req_acodec == "copy":
                             a_cmd = ["-c:a", "copy"]
+                        elif req_acodec in ("none", "an"):
+                            a_cmd = ["-an"]
                         elif req_acodec == "flac":
                             a_cmd = ["-c:a", "flac", "-compression_level", str(max(0, min(8, flac_level)))]
+                        elif req_acodec == "opus":
+                            a_cmd = ["-c:a", "libopus", "-b:a", aac_br]
+                        elif req_acodec == "pcm":
+                            a_cmd = ["-c:a", "pcm_s16le", "-ar", "44100", "-ac", "2"]
                         elif req_acodec == "aac" or ext == "mp4":
                             a_cmd = ["-c:a", "aac", "-b:a", aac_br]
                         else:
@@ -604,6 +640,7 @@ class DownloaderEngine:
                             badge = f" (⚡ {gpu_info.name})" if gpu_info.has_gpu else " (多核心 CPU)"
                             if progress_callback:
                                 progress_callback({"status": "converting", "message": f"正在以高速{badge}編碼 {ext.upper()}..."})
+                            default_ac = "none" if ext == "avi" else ("opus" if ext == "webm" else ("copy" if ext == "mkv" else "aac"))
                             self.ffmpeg_engine.convert_media(
                                 input_path=raw_downloaded,
                                 output_path=final_path,
@@ -612,7 +649,12 @@ class DownloaderEngine:
                                 progress_callback=lambda p, msg: progress_callback({"status": "converting", "percentage": p, "message": msg}) if progress_callback else None,
                                 cancel_check=cancel_check,
                                 video_codec=req_vcodec,
-                                audio_codec=req_acodec or ("copy" if ext == "mkv" else "aac"),
+                                audio_codec=req_acodec or default_ac,
+                                resolution=video_quality if video_quality != "best" else "original",
+                                fps=fps,
+                                crf=crf,
+                                gif_colors=gif_colors,
+                                export_mmd_wav=export_mmd_wav,
                             )
                             try:
                                 raw_downloaded.unlink()

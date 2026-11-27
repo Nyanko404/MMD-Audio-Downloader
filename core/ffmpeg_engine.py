@@ -11,10 +11,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from core.i18n import tr
 from core.utils import get_bin_dir, parse_time_to_seconds
 
 
@@ -345,9 +347,11 @@ class FFmpegEngine:
                 except Exception:
                     pass
 
+                v_br = int(s.get("bit_rate", 0) or 0)
                 media_info.video_stream = StreamInfo(
                     codec_name=codec_name,
                     codec_type="video",
+                    bit_rate=v_br,
                     width=w,
                     height=h,
                     fps=round(fps, 2)
@@ -563,6 +567,43 @@ class FFmpegEngine:
             details=details
         )
 
+    @staticmethod
+    def _build_gpu_quality_flags(gpu_info: GPUInfo, crf: Optional[int] = None) -> List[str]:
+        """Build GPU encoder quality flags honoring dynamic CRF/CQ values."""
+        cq = 23 if crf is None else max(0, min(51, int(crf)))
+        if gpu_info.backend == "nvenc":
+            return ["-preset", "p4", "-tune", "hq", "-b:v", "0", "-cq", str(cq), "-pix_fmt", "yuv420p"]
+        if gpu_info.backend == "qsv":
+            return ["-preset", "veryfast", "-global_quality", str(cq)]
+        if gpu_info.backend == "amf":
+            return ["-quality", "speed", "-rc", "cqp", "-qp_i", str(cq), "-qp_p", str(cq), "-pix_fmt", "yuv420p"]
+        return list(gpu_info.extra_flags)
+
+    @staticmethod
+    def _build_scale_vf(
+        resolution: str = "original",
+        force_even: bool = False,
+        max_height_only: bool = False,
+        src_height: int = 0,
+    ) -> Optional[str]:
+        """Construct FFmpeg -vf scale expression with optional even-dimension enforcement."""
+        filters: List[str] = []
+        res_str = str(resolution or "original").strip().lower()
+        target_h = 0
+        if res_str not in ("", "original", "best", "source"):
+            digits = re.findall(r"\d+", res_str)
+            if digits:
+                target_h = int(digits[0])
+
+        if target_h > 0:
+            if not (max_height_only and src_height > 0 and src_height <= target_h):
+                filters.append(f"scale=-2:min(ih\\,{target_h})")
+
+        if force_even:
+            filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
+
+        return ",".join(filters) if filters else None
+
     def convert_media(
         self,
         input_path: Path,
@@ -576,58 +617,98 @@ class FFmpegEngine:
         sample_rate: Optional[int] = None,
         channels: Optional[int] = None,
         bit_depth: int = 16,
-        flac_level: int = 5
+        flac_level: int = 5,
+        resolution: str = "original",
+        fps: Optional[float] = None,
+        crf: Optional[int] = None,
+        gif_colors: int = 256,
+        export_mmd_wav: bool = False,
     ) -> Path:
         """
-        Generic audio and video conversion.
-        Formats supported:
+        Generic audio, video, and GIF conversion across all 12 formats:
           Audio: WAV, MP3, FLAC, M4A, AAC, OGG, OPUS
-          Video: MP4, MKV, WEBM, MOV
+          Video/Anim: MP4, MKV, AVI (MMD VFW), MOV (H.264 / ProRes), WEBM, GIF
         """
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temp_output = output_path.with_suffix(f".tmp{output_path.suffix}")
 
         fmt = target_format.upper()
         audio_only_formats = {"WAV", "MP3", "FLAC", "M4A", "AAC", "OGG", "OPUS"}
+        video_formats = {"MP4", "MKV", "AVI", "MOV", "WEBM", "GIF"}
 
-        # Probe duration for progress
+        # Probe source media for duration, stream validation & audio-only guard
         total_duration = 0.0
+        info: Optional[MediaInfo] = None
         try:
             info = self.probe_media(input_path)
             total_duration = info.duration
         except Exception:
-            pass
+            info = None
 
-        vcodec_req = (video_codec or "h264").lower()
+        # Foolproof guard: pure audio source cannot be converted to video or GIF
+        if fmt in video_formats and info is not None and not info.has_video:
+            raise ValueError(tr("worker.audio_only_blocked"))
+
+        vcodec_req = (video_codec or ("utvideo" if fmt == "AVI" else ("vp9" if fmt == "WEBM" else "h264"))).lower()
         acodec_req = (audio_codec or "").lower()
+        crf_val = 23 if crf is None else max(0, min(51, int(crf)))
+        svt_crf = min(63, max(0, int(round(crf_val * 1.2))))
+        vp9_crf = min(63, max(0, int(round(crf_val * 1.25))))
 
         def _video_audio_flags(default_codec: str = "aac") -> List[str]:
             ac = acodec_req or default_codec
+            if ac in ("none", "an", "mute"):
+                return ["-an"]
             if ac == "copy":
                 return ["-c:a", "copy"]
             if ac == "flac":
                 return ["-c:a", "flac", "-compression_level", str(max(0, min(8, flac_level)))]
-            br_map = {"best": "192k", "320k": "320k", "256k": "256k", "192k": "192k", "128k": "128k"}
+            if ac == "pcm":
+                return ["-c:a", "pcm_s16le", "-ar", "44100", "-ac", "2"]
+            if ac == "opus":
+                br_map = {"best": "192k", "320k": "256k", "256k": "256k", "192k": "192k", "128k": "128k", "96k": "96k", "64k": "64k"}
+                br = br_map.get(quality.lower(), "192k")
+                return ["-c:a", "libopus", "-b:a", br]
+            br_map = {"best": "192k", "320k": "320k", "256k": "256k", "192k": "192k", "128k": "128k", "96k": "96k", "64k": "64k"}
             br = br_map.get(quality.lower(), "192k")
             return ["-c:a", "aac", "-b:a", br]
+
+        # Build video filter & FPS flags for video formats (non-copy, non-GIF)
+        src_h = info.video_stream.height if (info and info.video_stream) else 0
+        vf_expr = None
+        fps_flags: List[str] = []
+        if fmt == "AVI":
+            vf_expr = self._build_scale_vf(resolution, force_even=True, src_height=src_h)
+            target_fps = fps if (fps and fps > 0) else (
+                info.video_stream.fps if (fps == 0 and info and info.video_stream and info.video_stream.fps > 0) else 30.0
+            )
+            fps_flags = ["-r", f"{target_fps:g}", "-fps_mode", "cfr"]
+        elif fmt in ("MP4", "MKV", "MOV", "WEBM") and vcodec_req != "copy":
+            vf_expr = self._build_scale_vf(resolution, force_even=(resolution not in ("", "original", "best")), src_height=src_h)
+            if fps and fps > 0:
+                fps_flags = ["-r", f"{fps:g}"]
 
         used_gpu = False
         gpu_info: Optional[GPUInfo] = None
         will_use_gpu = False
-        if fmt in ("MP4", "MOV") and vcodec_req != "copy":
+        if fmt in ("MP4", "MKV") and vcodec_req in ("h264", "hevc", "av1"):
             gpu_info = self.detect_gpu_acceleration()
             will_use_gpu = gpu_info.has_gpu
-        elif fmt == "MKV" and vcodec_req in ("h264", "hevc", "av1"):
+        elif fmt == "MOV" and vcodec_req == "h264":
+            gpu_info = self.detect_gpu_acceleration()
+            will_use_gpu = gpu_info.has_gpu
+        elif fmt == "WEBM" and vcodec_req == "av1":
             gpu_info = self.detect_gpu_acceleration()
             will_use_gpu = gpu_info.has_gpu
 
         cmd = [self.ffmpeg_path, "-y"]
-        if will_use_gpu and gpu_info and gpu_info.hwaccel_flags:
+        if will_use_gpu and gpu_info and gpu_info.hwaccel_flags and not vf_expr:
             cmd.extend(gpu_info.hwaccel_flags)
 
         cmd.extend(["-i", str(input_path)])
+
         if fmt in audio_only_formats:
-            cmd.append("-vn")  # Discard video
+            cmd.append("-vn")
             if fmt == "WAV":
                 pcm_map = {16: "pcm_s16le", 24: "pcm_s24le", 32: "pcm_f32le"}
                 pcm_codec = pcm_map.get(bit_depth, "pcm_s16le")
@@ -652,80 +733,185 @@ class FFmpegEngine:
                     cmd.extend(["-sample_fmt", "s16"])
                 elif bit_depth == 24:
                     cmd.extend(["-sample_fmt", "s32"])
-            elif fmt in ("M4A", "AAC"):
+            elif fmt == "M4A":
                 bitrate_map = {"best": "256k", "320k": "320k", "256k": "256k", "192k": "192k", "128k": "128k"}
                 br = bitrate_map.get(quality.lower(), "256k")
                 cmd.extend(["-c:a", "aac", "-b:a", br])
                 if channels:
                     cmd.extend(["-ac", str(channels)])
-                if fmt == "M4A":
-                    if acodec_req in ("mp4", "mp4_audio"):
-                        cmd.extend(["-f", "mp4", "-movflags", "+faststart"])
-                    else:
-                        cmd.extend(["-f", "ipod", "-movflags", "+faststart"])
+                if acodec_req in ("mp4", "mp4_audio"):
+                    cmd.extend(["-f", "mp4", "-movflags", "+faststart"])
+                else:
+                    cmd.extend(["-f", "ipod", "-movflags", "+faststart"])
+            elif fmt == "AAC":
+                src_acodec = info.audio_stream.codec_name.lower() if (info and info.audio_stream) else ""
+                if acodec_req == "copy" and src_acodec == "aac":
+                    cmd.extend(["-c:a", "copy", "-f", "adts"])
+                else:
+                    bitrate_map = {"best": "256k", "320k": "320k", "256k": "256k", "192k": "192k", "128k": "128k"}
+                    br = bitrate_map.get(quality.lower(), "256k")
+                    cmd.extend(["-c:a", "aac", "-b:a", br])
+                    if channels:
+                        cmd.extend(["-ac", str(channels)])
+                    cmd.extend(["-f", "adts"])
             elif fmt == "OGG":
-                cmd.extend(["-c:a", "libvorbis", "-q:a", "6"])
+                bitrate_map = {"best": "192k", "256k": "256k", "192k": "192k", "128k": "128k", "320k": "256k"}
+                br = bitrate_map.get(quality.lower(), "192k")
+                if acodec_req == "vorbis":
+                    cmd.extend(["-c:a", "libvorbis", "-b:a", br])
+                else:
+                    cmd.extend(["-c:a", "libopus", "-b:a", br])
+                if channels:
+                    cmd.extend(["-ac", str(channels)])
             elif fmt == "OPUS":
                 cmd.extend(["-c:a", "libopus", "-b:a", "160k"])
         else:
-            # Video container output
-            if fmt in ("MP4", "MOV"):
+            # Video / Animation output
+            v_filter_args = ["-vf", vf_expr] if vf_expr else []
+
+            if fmt == "MP4":
                 a_flags = _video_audio_flags("aac")
                 if vcodec_req == "copy":
                     cmd.extend(["-c:v", "copy", *a_flags, "-movflags", "+faststart"])
                 elif will_use_gpu and gpu_info:
-                    if vcodec_req == "hevc":
-                        enc = gpu_info.hevc_encoder
-                    elif vcodec_req == "av1":
-                        enc = gpu_info.av1_encoder
-                    else:
-                        enc = gpu_info.h264_encoder
-                    cmd.extend(["-c:v", enc])
-                    cmd.extend(gpu_info.extra_flags)
+                    enc = (
+                        gpu_info.hevc_encoder if vcodec_req == "hevc"
+                        else (gpu_info.av1_encoder if vcodec_req == "av1" else gpu_info.h264_encoder)
+                    )
+                    cmd.extend([*v_filter_args, *fps_flags, "-c:v", enc])
+                    cmd.extend(self._build_gpu_quality_flags(gpu_info, crf_val))
                     cmd.extend([*a_flags, "-movflags", "+faststart"])
                     used_gpu = True
                 elif vcodec_req == "hevc":
                     cmd.extend([
-                        "-c:v", "libx265", "-preset", "veryfast", "-threads", "0",
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx265", "-preset", "veryfast", "-crf", str(crf_val), "-threads", "0",
                         *a_flags, "-pix_fmt", "yuv420p", "-movflags", "+faststart"
                     ])
                 elif vcodec_req == "av1":
                     cmd.extend([
-                        "-c:v", "libsvtav1", "-preset", "8", "-threads", "0",
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libsvtav1", "-preset", "8", "-crf", str(svt_crf), "-threads", "0",
                         *a_flags, "-pix_fmt", "yuv420p", "-movflags", "+faststart"
                     ])
                 else:
                     cmd.extend([
-                        "-c:v", "libx264",
-                        "-preset", "veryfast",
-                        "-threads", "0",
-                        *a_flags,
-                        "-pix_fmt", "yuv420p",
-                        "-movflags", "+faststart"
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf_val), "-threads", "0",
+                        *a_flags, "-pix_fmt", "yuv420p", "-movflags", "+faststart"
                     ])
+
             elif fmt == "MKV":
                 a_flags = _video_audio_flags("copy")
                 if vcodec_req == "copy":
                     cmd.extend(["-c:v", "copy", *a_flags])
                 elif will_use_gpu and gpu_info:
-                    if vcodec_req == "hevc":
-                        enc = gpu_info.hevc_encoder
-                    elif vcodec_req == "av1":
-                        enc = gpu_info.av1_encoder
-                    else:
-                        enc = gpu_info.h264_encoder
-                    cmd.extend(["-c:v", enc])
-                    cmd.extend(gpu_info.extra_flags)
+                    enc = (
+                        gpu_info.hevc_encoder if vcodec_req == "hevc"
+                        else (gpu_info.av1_encoder if vcodec_req == "av1" else gpu_info.h264_encoder)
+                    )
+                    cmd.extend([*v_filter_args, *fps_flags, "-c:v", enc])
+                    cmd.extend(self._build_gpu_quality_flags(gpu_info, crf_val))
                     cmd.extend(a_flags)
                     used_gpu = True
                 elif vcodec_req == "hevc":
-                    cmd.extend(["-c:v", "libx265", "-preset", "veryfast", "-threads", "0", "-pix_fmt", "yuv420p", *a_flags])
+                    cmd.extend([
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx265", "-preset", "veryfast", "-crf", str(crf_val),
+                        "-threads", "0", "-pix_fmt", "yuv420p", *a_flags
+                    ])
                 elif vcodec_req == "av1":
-                    cmd.extend(["-c:v", "libsvtav1", "-preset", "8", "-threads", "0", "-pix_fmt", "yuv420p", *a_flags])
+                    cmd.extend([
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libsvtav1", "-preset", "8", "-crf", str(svt_crf),
+                        "-threads", "0", "-pix_fmt", "yuv420p", *a_flags
+                    ])
                 else:
-                    cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-threads", "0", "-pix_fmt", "yuv420p", *a_flags])
+                    cmd.extend([
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf_val),
+                        "-threads", "0", "-pix_fmt", "yuv420p", *a_flags
+                    ])
+
+            elif fmt == "AVI":
+                # MMD VFW compatible AVI: UtVideo or Raw RGB24, forced even dimensions, forced CFR, default -an
+                a_flags = _video_audio_flags("none")
+                if vcodec_req == "rawvideo":
+                    v_flags = ["-c:v", "rawvideo", "-pix_fmt", "bgr24"]
+                else:
+                    v_flags = ["-c:v", "utvideo", "-pix_fmt", "yuv420p"]
+                cmd.extend([*v_filter_args, *fps_flags, *v_flags, *a_flags, "-f", "avi"])
+
+            elif fmt == "MOV":
+                a_flags = _video_audio_flags("aac")
+                if vcodec_req == "prores_4444":
+                    cmd.extend([
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le",
+                        *a_flags, "-movflags", "+faststart"
+                    ])
+                elif vcodec_req == "prores_422":
+                    cmd.extend([
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le",
+                        *a_flags, "-movflags", "+faststart"
+                    ])
+                elif vcodec_req == "copy":
+                    cmd.extend(["-c:v", "copy", *a_flags, "-movflags", "+faststart"])
+                elif will_use_gpu and gpu_info:
+                    cmd.extend([*v_filter_args, *fps_flags, "-c:v", gpu_info.h264_encoder])
+                    cmd.extend(self._build_gpu_quality_flags(gpu_info, crf_val))
+                    cmd.extend([*a_flags, "-movflags", "+faststart"])
+                    used_gpu = True
+                else:
+                    cmd.extend([
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf_val), "-threads", "0",
+                        *a_flags, "-pix_fmt", "yuv420p", "-movflags", "+faststart"
+                    ])
+
             elif fmt == "WEBM":
-                cmd.extend(["-c:v", "libvpx-vp9", "-c:a", "libopus"])
+                a_flags = _video_audio_flags("opus")
+                if vcodec_req == "copy":
+                    cmd.extend(["-c:v", "copy", "-c:a", "copy"])
+                elif vcodec_req == "av1" and will_use_gpu and gpu_info:
+                    cmd.extend([*v_filter_args, *fps_flags, "-c:v", gpu_info.av1_encoder])
+                    cmd.extend(self._build_gpu_quality_flags(gpu_info, crf_val))
+                    cmd.extend(a_flags)
+                    used_gpu = True
+                elif vcodec_req == "av1":
+                    cmd.extend([
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libsvtav1", "-preset", "8", "-crf", str(svt_crf),
+                        "-threads", "0", "-pix_fmt", "yuv420p", *a_flags
+                    ])
+                else:
+                    cmd.extend([
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libvpx-vp9", "-crf", str(vp9_crf), "-b:v", "0",
+                        "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
+                        "-pix_fmt", "yuv420p", *a_flags
+                    ])
+
+            elif fmt == "GIF":
+                if fps and fps > 0:
+                    gif_fps = max(1, min(50, int(round(fps))))
+                elif info and info.video_stream and info.video_stream.fps > 0:
+                    gif_fps = max(1, min(50, int(round(info.video_stream.fps))))
+                else:
+                    gif_fps = 15
+                width_str = "iw"
+                res_s = str(resolution or "original").strip().lower()
+                if res_s not in ("", "original", "best", "source"):
+                    digits = re.findall(r"\d+", res_s)
+                    if digits:
+                        width_str = digits[0]
+                colors = max(2, min(256, int(gif_colors or 256)))
+                palette_vf = (
+                    f"fps={gif_fps},scale={width_str}:-1:flags=lanczos,"
+                    f"split[s0][s1];[s0]palettegen=max_colors={colors}[p];[s1][p]paletteuse"
+                )
+                cmd.extend(["-vf", palette_vf, "-an", "-loop", "0", "-f", "gif"])
 
         cmd.append(str(temp_output))
 
@@ -737,13 +923,34 @@ class FFmpegEngine:
                 cancel_check=cancel_check
             )
         except Exception:
-            if used_gpu and not (cancel_check and cancel_check()):
+            if cancel_check and cancel_check():
                 temp_output.unlink(missing_ok=True)
-                a_flags = _video_audio_flags("copy" if fmt == "MKV" else "aac")
-                faststart_flags = ["-movflags", "+faststart"] if fmt in ("MP4", "MOV") else []
+                raise
 
-                # Step 1 fallback: retry the SAME requested GPU encoder without hwaccel decode
-                # (covers CUDA/QSV/D3D11VA decode mismatches while honoring user's chosen codec)
+            # WebM Copy fallback to VP9 + Opus when source streams are not WebM-compatible
+            if fmt == "WEBM" and vcodec_req == "copy":
+                temp_output.unlink(missing_ok=True)
+                fallback_webm = [
+                    self.ffmpeg_path, "-y", "-i", str(input_path),
+                    "-c:v", "libvpx-vp9", "-crf", str(vp9_crf), "-b:v", "0",
+                    "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
+                    "-pix_fmt", "yuv420p", "-c:a", "libopus", "-b:a", "192k",
+                    str(temp_output),
+                ]
+                self._run_ffmpeg_with_progress(
+                    fallback_webm,
+                    total_duration=total_duration,
+                    progress_callback=progress_callback,
+                    cancel_check=cancel_check
+                )
+            elif used_gpu:
+                temp_output.unlink(missing_ok=True)
+                default_ac = "opus" if fmt == "WEBM" else ("copy" if fmt == "MKV" else "aac")
+                a_flags = _video_audio_flags(default_ac)
+                faststart_flags = ["-movflags", "+faststart"] if fmt in ("MP4", "MOV") else []
+                v_filter_args = ["-vf", vf_expr] if vf_expr else []
+
+                # Step 1 fallback: retry requested GPU encoder without hwaccel decode
                 fallback_ok = False
                 if gpu_info and gpu_info.has_gpu:
                     if vcodec_req == "hevc":
@@ -754,8 +961,9 @@ class FFmpegEngine:
                         req_gpu_enc = gpu_info.h264_encoder
                     retry_cmd = [
                         self.ffmpeg_path, "-y", "-i", str(input_path),
+                        *v_filter_args, *fps_flags,
                         "-c:v", req_gpu_enc,
-                        *gpu_info.extra_flags,
+                        *self._build_gpu_quality_flags(gpu_info, crf_val),
                         *a_flags,
                         *faststart_flags,
                         str(temp_output),
@@ -774,14 +982,15 @@ class FFmpegEngine:
                 # Step 2 fallback: CPU encoder matching the user's requested codec
                 if not fallback_ok:
                     if vcodec_req == "hevc":
-                        cpu_v_flags = ["-c:v", "libx265", "-preset", "veryfast", "-threads", "0", "-pix_fmt", "yuv420p"]
+                        cpu_v_flags = ["-c:v", "libx265", "-preset", "veryfast", "-crf", str(crf_val), "-threads", "0", "-pix_fmt", "yuv420p"]
                     elif vcodec_req == "av1":
-                        cpu_v_flags = ["-c:v", "libsvtav1", "-preset", "8", "-threads", "0", "-pix_fmt", "yuv420p"]
+                        cpu_v_flags = ["-c:v", "libsvtav1", "-preset", "8", "-crf", str(svt_crf), "-threads", "0", "-pix_fmt", "yuv420p"]
                     else:
-                        cpu_v_flags = ["-c:v", "libx264", "-preset", "veryfast", "-threads", "0", "-pix_fmt", "yuv420p"]
+                        cpu_v_flags = ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf_val), "-threads", "0", "-pix_fmt", "yuv420p"]
 
                     cpu_cmd = [
                         self.ffmpeg_path, "-y", "-i", str(input_path),
+                        *v_filter_args, *fps_flags,
                         *cpu_v_flags,
                         *a_flags,
                         *faststart_flags,
@@ -800,11 +1009,17 @@ class FFmpegEngine:
                         if vcodec_req not in ("hevc", "av1"):
                             raise
 
-                # Step 3 last-resort fallback: universal libx264 if specialized CPU encoder unavailable
+                # Step 3 last-resort fallback: universal libx264 (or VP9 for WebM)
                 if not fallback_ok:
+                    last_v = (
+                        ["-c:v", "libvpx-vp9", "-crf", str(vp9_crf), "-b:v", "0", "-pix_fmt", "yuv420p"]
+                        if fmt == "WEBM"
+                        else ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf_val), "-threads", "0", "-pix_fmt", "yuv420p"]
+                    )
                     last_cmd = [
                         self.ffmpeg_path, "-y", "-i", str(input_path),
-                        "-c:v", "libx264", "-preset", "veryfast", "-threads", "0", "-pix_fmt", "yuv420p",
+                        *v_filter_args, *fps_flags,
+                        *last_v,
                         *a_flags,
                         *faststart_flags,
                         str(temp_output),
@@ -822,9 +1037,311 @@ class FFmpegEngine:
             if output_path.exists():
                 output_path.unlink()
             shutil.move(str(temp_output), str(output_path))
-            return output_path
         else:
             raise RuntimeError(f"轉檔失敗，未產生目標檔案: {output_path.name}")
+
+        # Companion MMD WAV export for AVI [MMD] when requested and source has audio
+        if fmt == "AVI" and export_mmd_wav and (info is None or info.has_audio):
+            if not (cancel_check and cancel_check()):
+                wav_path = output_path.with_suffix(".wav")
+                wav_cmd = [
+                    self.ffmpeg_path, "-y",
+                    "-i", str(input_path),
+                    "-vn",
+                    "-c:a", "pcm_s16le",
+                    "-ar", "44100",
+                    "-ac", "2",
+                    "-f", "wav",
+                    str(wav_path),
+                ]
+                try:
+                    self._run_ffmpeg_with_progress(
+                        wav_cmd,
+                        total_duration=total_duration,
+                        progress_callback=None,
+                        cancel_check=cancel_check,
+                    )
+                except Exception:
+                    # Do not fail AVI output if source turned out to have no decodable audio
+                    if info is not None and info.has_audio:
+                        raise
+
+        return output_path
+
+    def compress_media(
+        self,
+        input_path: Path,
+        output_path: Path,
+        spec,  # CompressionSpec
+        progress_callback: Optional[Callable[[float, str], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
+    ) -> Path:
+        """
+        Compress video or audio media according to a CompressionSpec:
+        - Supports CRF, ABR, CBR, and Target Size (2-Pass) modes
+        - Automatically uses GPU acceleration (NVENC / QSV / AMF) when applicable with CPU fallback
+        """
+        from core.compressor_engine import calculate_target_size_bitrates
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_output = output_path.with_suffix(f".tmp{output_path.suffix}")
+
+        info = self.probe_media(input_path)
+        total_duration = info.duration
+        container = (spec.container or "MP4").upper()
+
+        # Audio-only compression path
+        if not info.has_video:
+            a_br = spec.audio_bitrate_kbps
+            if spec.rate_control == "target_size" and spec.target_size_mb and total_duration > 0:
+                _, a_br = calculate_target_size_bitrates(
+                    spec.target_size_mb, total_duration, has_video=False, has_audio=True
+                )
+            ac = (spec.audio_codec or "aac").lower()
+            out_ext = output_path.suffix.lower()
+
+            def _build_audio_cmd(codec_choice: str) -> List[str]:
+                c = [self.ffmpeg_path, "-y", "-i", str(input_path), "-vn"]
+                if codec_choice == "copy":
+                    c.extend(["-c:a", "copy"])
+                elif codec_choice == "opus":
+                    c.extend(["-c:a", "libopus", "-b:a", f"{a_br}k"])
+                elif codec_choice == "mp3":
+                    c.extend(["-c:a", "libmp3lame", "-b:a", f"{a_br}k"])
+                else:
+                    c.extend(["-c:a", "aac", "-b:a", f"{a_br}k"])
+                if out_ext in (".m4a", ".mp4"):
+                    c.extend(["-movflags", "+faststart"])
+                c.append(str(temp_output))
+                return c
+
+            cmd = _build_audio_cmd(ac)
+            try:
+                self._run_ffmpeg_with_progress(
+                    cmd, total_duration=total_duration, progress_callback=progress_callback, cancel_check=cancel_check
+                )
+            except Exception:
+                if ac == "copy" and not (cancel_check and cancel_check()):
+                    temp_output.unlink(missing_ok=True)
+                    fallback_ac = "opus" if out_ext in (".ogg", ".webm", ".opus") else ("mp3" if out_ext == ".mp3" else "aac")
+                    self._run_ffmpeg_with_progress(
+                        _build_audio_cmd(fallback_ac),
+                        total_duration=total_duration,
+                        progress_callback=progress_callback,
+                        cancel_check=cancel_check,
+                    )
+                else:
+                    raise
+
+            if temp_output.exists():
+                if output_path.exists():
+                    output_path.unlink()
+                shutil.move(str(temp_output), str(output_path))
+                return output_path
+            raise RuntimeError(f"壓縮失敗，未產生目標檔案: {output_path.name}")
+
+        # Video compression path
+        vcodec_req = (spec.video_codec or "hevc").lower()
+        if container == "WEBM" and vcodec_req in ("h264", "hevc"):
+            vcodec_req = "vp9"
+
+        src_h = info.video_stream.height if info.video_stream else 0
+        src_fps = info.video_stream.fps if info.video_stream else 0.0
+        vf_expr = self._build_scale_vf(
+            spec.resolution,
+            force_even=True,
+            max_height_only=bool(spec.max_height_only),
+            src_height=src_h,
+        )
+        v_filter_args = ["-vf", vf_expr] if vf_expr else []
+
+        fps_flags: List[str] = []
+        if spec.fps and spec.fps > 0:
+            if not (spec.max_fps_only and src_fps > 0 and src_fps <= spec.fps):
+                fps_flags = ["-r", f"{spec.fps:g}"]
+
+        # Audio flags
+        ac = (spec.audio_codec or "aac").lower()
+        a_br = int(spec.audio_bitrate_kbps or 192)
+        v_br = int(spec.video_bitrate_kbps or 0)
+
+        use_two_pass = bool(spec.two_pass or spec.rate_control == "target_size")
+        if spec.rate_control == "target_size" and spec.target_size_mb and total_duration > 0:
+            v_br, a_br = calculate_target_size_bitrates(
+                spec.target_size_mb,
+                total_duration,
+                has_video=True,
+                has_audio=info.has_audio,
+                preferred_audio_kbps=a_br,
+            )
+
+        if not info.has_audio:
+            a_flags = ["-an"]
+        elif ac == "copy":
+            a_flags = ["-c:a", "copy"]
+        elif ac == "opus" or container == "WEBM":
+            a_flags = ["-c:a", "libopus", "-b:a", f"{a_br}k"]
+        elif ac == "mp3":
+            a_flags = ["-c:a", "libmp3lame", "-b:a", f"{a_br}k"]
+        else:
+            a_flags = ["-c:a", "aac", "-b:a", f"{a_br}k"]
+
+        faststart_flags = ["-movflags", "+faststart"] if container == "MP4" else []
+        null_sink = "NUL" if sys.platform == "win32" else "/dev/null"
+
+        # 2-Pass Target Size encoding (reliable CPU 2-pass inside isolated temp working dir)
+        if use_two_pass and v_br > 0:
+            with tempfile.TemporaryDirectory(prefix="mmd_2pass_") as pass_dir:
+                def _p1_cb(p: float, _msg: str):
+                    if progress_callback:
+                        progress_callback(round(p * 0.45, 1), tr("worker.pass_progress", p=1, pct=p))
+
+                def _p2_cb(p: float, _msg: str):
+                    if progress_callback:
+                        progress_callback(round(45.0 + p * 0.55, 1), tr("worker.pass_progress", p=2, pct=p))
+
+                if vcodec_req == "hevc":
+                    # Relative stats filename inside cwd=pass_dir avoids Windows drive-letter ':' & CJK issues in x265
+                    p1_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx265", "-preset", "fast", "-b:v", f"{v_br}k",
+                        "-x265-params", "pass=1:stats=x265_2pass.log",
+                        "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
+                    ]
+                    p2_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx265", "-preset", "fast", "-b:v", f"{v_br}k",
+                        "-x265-params", "pass=2:stats=x265_2pass.log",
+                        "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
+                        str(temp_output.resolve()),
+                    ]
+                elif vcodec_req == "av1":
+                    p1_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libsvtav1", "-preset", "8", "-b:v", f"{v_br}k",
+                        "-pass", "1", "-passlogfile", "ffpass",
+                        "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
+                    ]
+                    p2_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libsvtav1", "-preset", "8", "-b:v", f"{v_br}k",
+                        "-pass", "2", "-passlogfile", "ffpass",
+                        "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
+                        str(temp_output.resolve()),
+                    ]
+                elif vcodec_req == "vp9" or container == "WEBM":
+                    p1_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libvpx-vp9", "-b:v", f"{v_br}k", "-pass", "1",
+                        "-passlogfile", "ffpass", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
+                        "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
+                    ]
+                    p2_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libvpx-vp9", "-b:v", f"{v_br}k", "-pass", "2",
+                        "-passlogfile", "ffpass", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
+                        "-pix_fmt", "yuv420p", *a_flags,
+                        str(temp_output.resolve()),
+                    ]
+                else:
+                    # H.264 / fallback 2-pass with libx264
+                    p1_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx264", "-preset", "fast", "-b:v", f"{v_br}k",
+                        "-pass", "1", "-passlogfile", "ffpass",
+                        "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
+                    ]
+                    p2_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", "libx264", "-preset", "fast", "-b:v", f"{v_br}k",
+                        "-pass", "2", "-passlogfile", "ffpass",
+                        "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
+                        str(temp_output.resolve()),
+                    ]
+
+                self._run_ffmpeg_with_progress(
+                    p1_cmd, total_duration=total_duration, progress_callback=_p1_cb, cancel_check=cancel_check, cwd=pass_dir
+                )
+                self._run_ffmpeg_with_progress(
+                    p2_cmd, total_duration=total_duration, progress_callback=_p2_cb, cancel_check=cancel_check, cwd=pass_dir
+                )
+        else:
+            # Single-pass CRF, ABR, or CBR with GPU acceleration + CPU fallback
+            crf_val = max(0, min(51, int(spec.crf)))
+            svt_crf = min(63, max(0, int(round(crf_val * 1.2))))
+            vp9_crf = min(63, max(0, int(round(crf_val * 1.25))))
+
+            gpu_info = self.detect_gpu_acceleration() if vcodec_req in ("h264", "hevc", "av1") else None
+            will_use_gpu = bool(gpu_info and gpu_info.has_gpu)
+
+            def _build_rate_flags(is_gpu: bool, enc_codec: str) -> List[str]:
+                if spec.rate_control == "cbr" and v_br > 0:
+                    return ["-b:v", f"{v_br}k", "-minrate", f"{v_br}k", "-maxrate", f"{v_br}k", "-bufsize", f"{v_br * 2}k"]
+                if spec.rate_control == "abr" and v_br > 0:
+                    return ["-b:v", f"{v_br}k"]
+                if is_gpu and gpu_info:
+                    return self._build_gpu_quality_flags(gpu_info, crf_val)
+                if enc_codec == "av1":
+                    return ["-preset", "8", "-crf", str(svt_crf)]
+                if enc_codec == "vp9":
+                    return ["-crf", str(vp9_crf), "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]
+                return ["-preset", "veryfast", "-crf", str(crf_val)]
+
+            used_gpu = False
+            cmd = [self.ffmpeg_path, "-y", "-i", str(input_path), *v_filter_args, *fps_flags]
+            if will_use_gpu and gpu_info:
+                enc = (
+                    gpu_info.hevc_encoder if vcodec_req == "hevc"
+                    else (gpu_info.av1_encoder if vcodec_req == "av1" else gpu_info.h264_encoder)
+                )
+                rc_flags = _build_rate_flags(True, vcodec_req)
+                if spec.rate_control in ("abr", "cbr") and "-pix_fmt" not in rc_flags:
+                    rc_flags.extend(["-pix_fmt", "yuv420p"])
+                cmd.extend(["-c:v", enc, *rc_flags, *a_flags, *faststart_flags, str(temp_output)])
+                used_gpu = True
+            else:
+                cpu_enc = {
+                    "h264": "libx264",
+                    "hevc": "libx265",
+                    "av1": "libsvtav1",
+                    "vp9": "libvpx-vp9",
+                }.get(vcodec_req, "libx264")
+                rc_flags = _build_rate_flags(False, vcodec_req)
+                cmd.extend(["-c:v", cpu_enc, *rc_flags, "-threads", "0", "-pix_fmt", "yuv420p", *a_flags, *faststart_flags, str(temp_output)])
+
+            try:
+                self._run_ffmpeg_with_progress(cmd, total_duration=total_duration, progress_callback=progress_callback, cancel_check=cancel_check)
+            except Exception:
+                if used_gpu and not (cancel_check and cancel_check()):
+                    temp_output.unlink(missing_ok=True)
+                    cpu_enc = {"h264": "libx264", "hevc": "libx265", "av1": "libsvtav1", "vp9": "libvpx-vp9"}.get(vcodec_req, "libx264")
+                    rc_flags = _build_rate_flags(False, vcodec_req)
+                    fallback_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", cpu_enc, *rc_flags, "-threads", "0", "-pix_fmt", "yuv420p",
+                        *a_flags, *faststart_flags, str(temp_output),
+                    ]
+                    self._run_ffmpeg_with_progress(
+                        fallback_cmd, total_duration=total_duration, progress_callback=progress_callback, cancel_check=cancel_check
+                    )
+                else:
+                    raise
+
+        if temp_output.exists():
+            if output_path.exists():
+                output_path.unlink()
+            shutil.move(str(temp_output), str(output_path))
+            return output_path
+        raise RuntimeError(f"壓縮失敗，未產生目標檔案: {output_path.name}")
 
     def get_waveform_peaks(self, file_path: Path, num_points: int = 300) -> List[float]:
         """
@@ -879,7 +1396,8 @@ class FFmpegEngine:
         cmd: List[str],
         total_duration: float,
         progress_callback: Optional[Callable[[float, str], None]] = None,
-        cancel_check: Optional[Callable[[], bool]] = None
+        cancel_check: Optional[Callable[[], bool]] = None,
+        cwd: Optional[str] = None,
     ) -> None:
         """Execute FFmpeg process while parsing time progression and supporting cancellation."""
         creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
@@ -893,7 +1411,8 @@ class FFmpegEngine:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
-            creationflags=creationflags
+            creationflags=creationflags,
+            cwd=cwd,
         )
 
         time_pattern = re.compile(r"time=(\d+:\d+:\d+\.\d+|\d+\.\d+)")
@@ -905,7 +1424,7 @@ class FFmpegEngine:
                 if cancel_check and cancel_check():
                     proc.kill()
                     proc.wait()
-                    raise InterruptedError("轉檔已被使用者取消。")
+                    raise InterruptedError(tr("worker.cancelled"))
 
                 line = proc.stderr.readline()
                 if not line and proc.poll() is not None:
@@ -922,7 +1441,7 @@ class FFmpegEngine:
                                 pct = min(99.0, (current_secs / total_duration) * 100.0)
                                 if pct > last_pct:
                                     last_pct = pct
-                                    progress_callback(pct, f"轉檔中... {pct:.1f}%")
+                                    progress_callback(pct, tr("worker.converting_pct", pct=pct))
 
             returncode = proc.wait()
             if returncode != 0:
@@ -934,7 +1453,7 @@ class FFmpegEngine:
                 raise RuntimeError(f"FFmpeg 執行錯誤 (代碼 {returncode}):\n{error_summary}")
 
             if progress_callback:
-                progress_callback(100.0, "轉檔完成")
+                progress_callback(100.0, tr("worker.convert_done"))
 
         except Exception:
             if proc.poll() is None:

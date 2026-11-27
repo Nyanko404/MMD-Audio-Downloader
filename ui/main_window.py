@@ -1,9 +1,11 @@
 """
 Main Window for MMD Audio Downloader.
-Styled directly after https://frosty-sky-53a4.nekoeagame.workers.dev/:
-- Clean editorial top header with Barlow Condensed brand lockup & crisp vector buttons
-- Collapsible warm washi / deep charcoal sidebar with crisp SVG navigation icons
-- Instant Light / Dark / System theme hot-reloading and view synchronization
+- Clean editorial top header with Barlow Condensed brand lockup, instant 4-language switcher,
+  theme mode cycler, and quick settings button
+- Collapsible sidebar with 6 modules:
+  01 MMD WAV Studio, 02 Media Downloader, 03 Batch Converter,
+  04 Media Compressor, 05 Task Queue, 06 Settings
+- Instant Light / Dark / System theme & 4-language i18n hot-reloading
 """
 
 import sys
@@ -12,6 +14,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -22,11 +25,13 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import ConfigManager
+from core.i18n import I18nManager, SUPPORTED_LANGUAGES, tr
 from core.task_manager import TaskManager
 from core.utils import get_app_dir
 from ui.components.animated_stack import AnimatedStackedWidget
 from ui.icons import get_icon, render_svg_pixmap
 from ui.theme import ThemeManager, get_display_font_family
+from ui.views.compressor_view import CompressorView
 from ui.views.converter_view import ConverterView
 from ui.views.download_view import DownloadView
 from ui.views.mmd_wav_view import MMDWavView
@@ -34,12 +39,13 @@ from ui.views.settings_view import SettingsView
 from ui.views.task_manager_view import TaskManagerView
 
 
-VIEW_TITLES = [
-    "MMD WAV 專區",
-    "影音下載",
-    "格式轉換",
-    "任務管理",
-    "軟體設定",
+NAV_KEYS = [
+    ("nav.mmd_wav", "waveform"),
+    ("nav.download", "download"),
+    ("nav.converter", "convert"),
+    ("nav.compressor", "compress"),
+    ("nav.tasks", "tasks"),
+    ("nav.settings", "settings"),
 ]
 
 
@@ -51,7 +57,13 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("MMD Audio Downloader — 多功能影音下載與轉換器")
+        self.config_mgr = ConfigManager()
+        cfg = self.config_mgr.get()
+        self.task_manager = TaskManager(max_workers=cfg.max_concurrent_tasks)
+        self.theme_mgr = ThemeManager()
+        self.i18n = I18nManager()
+
+        self.setWindowTitle(tr("app.window_title"))
         self.resize(1200, 820)
         self.setMinimumSize(980, 680)
 
@@ -59,16 +71,12 @@ class MainWindow(QMainWindow):
         if icon_path and icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
-        self.config_mgr = ConfigManager()
-        cfg = self.config_mgr.get()
-        self.task_manager = TaskManager(max_workers=cfg.max_concurrent_tasks)
-        self.theme_mgr = ThemeManager()
-
         self.is_sidebar_collapsed = getattr(cfg, "sidebar_collapsed", False)
 
         self._setup_ui()
         self._apply_sidebar_state()
         self.theme_mgr.theme_changed.connect(self._on_theme_updated)
+        self.i18n.language_changed.connect(self._on_language_changed)
         self.theme_mgr.apply_theme(self)
 
     @staticmethod
@@ -98,9 +106,9 @@ class MainWindow(QMainWindow):
         self.header_bar.setObjectName("top_header")
         header_layout = QHBoxLayout(self.header_bar)
         header_layout.setContentsMargins(20, 8, 20, 8)
-        header_layout.setSpacing(12)
+        header_layout.setSpacing(10)
 
-        # Brand mark (rose cat emblem matching reference website or app icon)
+        # Brand mark
         self.brand_icon = QLabel()
         self.brand_icon.setFixedSize(30, 30)
         self.brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -113,35 +121,55 @@ class MainWindow(QMainWindow):
         self.brand_sep = QLabel("/")
         header_layout.addWidget(self.brand_sep)
 
-        self.brand_sub_label = QLabel("影音下載與轉換工作站")
+        self.brand_sub_label = QLabel(tr("app.brand_sub"))
         header_layout.addWidget(self.brand_sub_label)
 
         # Hidden reference label for navigation tracking & automated tests
-        self.page_title_label = QLabel(VIEW_TITLES[0])
+        self.page_title_label = QLabel(tr(NAV_KEYS[0][0]))
         self.page_title_label.setVisible(False)
         header_layout.addWidget(self.page_title_label)
 
         header_layout.addStretch(1)
 
+        # Language Switcher Dropdown (4 Languages, live switching)
+        self.lang_icon = QLabel()
+        self.lang_icon.setFixedSize(16, 16)
+        self.lang_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addWidget(self.lang_icon)
+
+        self.lang_combo = QComboBox()
+        self.lang_combo.setProperty("class", "lang_combo")
+        self.lang_combo.setFixedHeight(34)
+        self.lang_combo.setMinimumWidth(112)
+        self.lang_combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lang_combo.setToolTip(tr("header.lang_tooltip"))
+        for code, display_name in SUPPORTED_LANGUAGES:
+            self.lang_combo.addItem(display_name, code)
+        cur_lang_idx = self.lang_combo.findData(self.i18n.get_language())
+        if cur_lang_idx >= 0:
+            self.lang_combo.setCurrentIndex(cur_lang_idx)
+        self.lang_combo.currentIndexChanged.connect(self._on_lang_combo_changed)
+        header_layout.addWidget(self.lang_combo)
+
         # Quick Theme Switcher
-        self.quick_theme_btn = QPushButton("主題：淺色")
+        self.quick_theme_btn = QPushButton(tr("header.theme_light"))
         self.quick_theme_btn.setProperty("class", "header_btn")
         self.quick_theme_btn.setFixedHeight(34)
-        self.quick_theme_btn.setMinimumWidth(114)
+        self.quick_theme_btn.setMinimumWidth(112)
         self.quick_theme_btn.setIconSize(QSize(15, 15))
         self.quick_theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.quick_theme_btn.setToolTip("點擊循環切換：淺色 / 深色 / 跟隨系統")
+        self.quick_theme_btn.setToolTip(tr("header.theme_tooltip"))
         self.quick_theme_btn.clicked.connect(self._cycle_theme_mode)
         header_layout.addWidget(self.quick_theme_btn)
 
         # Quick Settings Button
-        self.quick_settings_btn = QPushButton("軟體設定")
+        self.quick_settings_btn = QPushButton(tr("header.settings_btn"))
         self.quick_settings_btn.setProperty("class", "header_btn")
         self.quick_settings_btn.setFixedHeight(34)
-        self.quick_settings_btn.setMinimumWidth(100)
+        self.quick_settings_btn.setMinimumWidth(94)
         self.quick_settings_btn.setIconSize(QSize(15, 15))
         self.quick_settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.quick_settings_btn.clicked.connect(lambda: self._on_nav_clicked(4))
+        self.quick_settings_btn.clicked.connect(lambda: self._on_nav_clicked(5))
         header_layout.addWidget(self.quick_settings_btn)
 
         root_v_layout.addWidget(self.header_bar)
@@ -160,30 +188,24 @@ class MainWindow(QMainWindow):
         self.sidebar_layout.setSpacing(6)
 
         # Sidebar Collapse Toggle
-        self.collapse_btn = QPushButton("收合選單")
+        self.collapse_btn = QPushButton(tr("sidebar.collapse"))
         self.collapse_btn.setProperty("class", "sidebar_toggle")
         self.collapse_btn.setFixedHeight(34)
         self.collapse_btn.setIconSize(QSize(16, 16))
         self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.collapse_btn.setToolTip("收合 / 展開側邊選單")
+        self.collapse_btn.setToolTip(tr("sidebar.collapse_tooltip"))
         self.collapse_btn.clicked.connect(self._toggle_sidebar)
         self.sidebar_layout.addWidget(self.collapse_btn)
 
         self.sidebar_layout.addSpacing(8)
 
-        # Navigation Buttons
+        # Navigation Buttons (6 modules)
         self.nav_group = QButtonGroup(self)
         self.nav_buttons = []
+        self.nav_items_data = list(NAV_KEYS)
 
-        self.nav_items_data = [
-            ("MMD WAV 專區", "waveform"),
-            ("影音下載", "download"),
-            ("格式轉換", "convert"),
-            ("任務管理", "tasks"),
-            ("軟體設定", "settings"),
-        ]
-
-        for idx, (label_text, icon_name) in enumerate(self.nav_items_data):
+        for idx, (nav_key, _icon_name) in enumerate(self.nav_items_data):
+            label_text = tr(nav_key)
             btn = QPushButton(f"  {label_text}")
             btn.setCheckable(True)
             btn.setFixedHeight(42)
@@ -199,7 +221,7 @@ class MainWindow(QMainWindow):
         self.nav_buttons[0].setChecked(True)
         self.sidebar_layout.addStretch(1)
 
-        # Clean Editorial Sidebar Footer (transparent — zero ugly rectangle!)
+        # Editorial Sidebar Footer
         self.footer_divider = QFrame()
         self.footer_divider.setFrameShape(QFrame.Shape.HLine)
         self.footer_divider.setFixedHeight(1)
@@ -211,8 +233,8 @@ class MainWindow(QMainWindow):
         footer_layout.setContentsMargins(6, 8, 6, 4)
         footer_layout.setSpacing(2)
 
-        self.footer_title = QLabel("MMD STUDIO · v1.0.0")
-        self.footer_sub = QLabel("16-bit PCM WAV Engine")
+        self.footer_title = QLabel("MMD STUDIO · v2.0.0")
+        self.footer_sub = QLabel(tr("sidebar.footer_sub"))
 
         footer_layout.addWidget(self.footer_title)
         footer_layout.addWidget(self.footer_sub)
@@ -220,20 +242,22 @@ class MainWindow(QMainWindow):
 
         body_layout.addWidget(self.sidebar)
 
-        # 3. Content View Stack
+        # 3. Content View Stack (6 views)
         self.stack = AnimatedStackedWidget()
 
         self.mmd_view = MMDWavView(self.task_manager)
         self.download_view = DownloadView(self.task_manager)
         self.converter_view = ConverterView(self.task_manager)
+        self.compressor_view = CompressorView(self.task_manager)
         self.tasks_view = TaskManagerView(self.task_manager)
         self.settings_view = SettingsView(self.task_manager)
 
-        self.stack.addWidget(self.mmd_view)       # 0
-        self.stack.addWidget(self.download_view)  # 1
-        self.stack.addWidget(self.converter_view) # 2
-        self.stack.addWidget(self.tasks_view)     # 3
-        self.stack.addWidget(self.settings_view)  # 4
+        self.stack.addWidget(self.mmd_view)         # 0: 01 / MMD WAV STUDIO
+        self.stack.addWidget(self.download_view)    # 1: 02 / MEDIA DOWNLOADER
+        self.stack.addWidget(self.converter_view)   # 2: 03 / BATCH CONVERTER
+        self.stack.addWidget(self.compressor_view)  # 3: 04 / MEDIA COMPRESSOR
+        self.stack.addWidget(self.tasks_view)       # 4: 05 / TASK QUEUE
+        self.stack.addWidget(self.settings_view)    # 5: 06 / PREFERENCES
 
         body_layout.addWidget(self.stack, 1)
         root_v_layout.addLayout(body_layout, 1)
@@ -241,32 +265,87 @@ class MainWindow(QMainWindow):
         # Signal Connections
         self.nav_group.idClicked.connect(self._on_nav_clicked)
         self.tasks_view.play_audio_requested.connect(self._play_in_mmd_view)
-        self.download_view.view_tasks_requested.connect(lambda: self._on_nav_clicked(3))
-        self.settings_view.output_dir_changed.connect(self.download_view.sync_output_dir)
-        self.download_view.output_dir_changed.connect(self.settings_view.sync_output_dir)
+        self.download_view.view_tasks_requested.connect(lambda: self._on_nav_clicked(4))
+
+        # Bidirectional output directory sync across all views
+        self.settings_view.output_dir_changed.connect(self._sync_all_output_dirs)
+        self.download_view.output_dir_changed.connect(self._sync_all_output_dirs)
+        self.converter_view.output_dir_changed.connect(self._sync_all_output_dirs)
+        self.compressor_view.output_dir_changed.connect(self._sync_all_output_dirs)
+
         self.task_manager.signals.task_completed.connect(self._on_task_finished)
+
+    def _sync_all_output_dirs(self, folder: str):
+        self.download_view.sync_output_dir(folder)
+        self.converter_view.sync_output_dir(folder)
+        self.compressor_view.sync_output_dir(folder)
+        self.settings_view.sync_output_dir(folder)
+
+    def _on_lang_combo_changed(self, _idx: int):
+        code = self.lang_combo.currentData()
+        if code:
+            self.i18n.set_language(code)
+
+    def _on_language_changed(self, lang_code: str):
+        idx = self.lang_combo.findData(lang_code)
+        if idx >= 0 and self.lang_combo.currentIndex() != idx:
+            self.lang_combo.blockSignals(True)
+            self.lang_combo.setCurrentIndex(idx)
+            self.lang_combo.blockSignals(False)
+        self.retranslate()
+
+    def retranslate(self):
+        self.setWindowTitle(tr("app.window_title"))
+        self.brand_sub_label.setText(tr("app.brand_sub"))
+        self.lang_combo.setToolTip(tr("header.lang_tooltip"))
+        self.quick_theme_btn.setToolTip(tr("header.theme_tooltip"))
+        self.quick_settings_btn.setText(tr("header.settings_btn"))
+        self.collapse_btn.setToolTip(tr("sidebar.collapse_tooltip"))
+        self.footer_sub.setText(tr("sidebar.footer_sub"))
+
+        cur_idx = self.stack.currentIndex()
+        if 0 <= cur_idx < len(self.nav_items_data):
+            self.page_title_label.setText(tr(self.nav_items_data[cur_idx][0]))
+
+        self._apply_sidebar_state()
+        self._update_theme_btn_label()
+
+    def _update_theme_btn_label(self):
+        t = self.theme_mgr.tokens()
+        tm_mode = self.theme_mgr.theme_mode
+        if tm_mode == "system":
+            self.quick_theme_btn.setText(tr("header.theme_system"))
+            self.quick_theme_btn.setIcon(get_icon("monitor", t["text_primary"], 15))
+        elif self.theme_mgr.is_dark():
+            self.quick_theme_btn.setText(tr("header.theme_dark"))
+            self.quick_theme_btn.setIcon(get_icon("moon", t["text_primary"], 15))
+        else:
+            self.quick_theme_btn.setText(tr("header.theme_light"))
+            self.quick_theme_btn.setIcon(get_icon("sun", t["text_primary"], 15))
 
     def _on_nav_clicked(self, idx: int):
         self.stack.set_current_index_animated(idx)
         if 0 <= idx < len(self.nav_buttons):
             self.nav_buttons[idx].setChecked(True)
-        if hasattr(self, "page_title_label") and 0 <= idx < len(VIEW_TITLES):
-            self.page_title_label.setText(VIEW_TITLES[idx])
+        if hasattr(self, "page_title_label") and 0 <= idx < len(self.nav_items_data):
+            self.page_title_label.setText(tr(self.nav_items_data[idx][0]))
         self._refresh_nav_icons()
 
     def _apply_sidebar_state(self):
         collapsed = self.is_sidebar_collapsed
         self.sidebar.setFixedWidth(self.SIDEBAR_COLLAPSED_WIDTH if collapsed else self.SIDEBAR_EXPANDED_WIDTH)
-        self.collapse_btn.setText("" if collapsed else " 收合選單")
+        self.collapse_btn.setText("" if collapsed else f" {tr('sidebar.collapse')}")
         self.collapse_btn.setProperty("collapsed", collapsed)
         self.collapse_btn.style().unpolish(self.collapse_btn)
         self.collapse_btn.style().polish(self.collapse_btn)
         self.footer_widget.setVisible(not collapsed)
         self.footer_divider.setVisible(not collapsed)
 
-        for idx, (label_text, _) in enumerate(self.nav_items_data):
+        for idx, (nav_key, _) in enumerate(self.nav_items_data):
+            label_text = tr(nav_key)
             btn = self.nav_buttons[idx]
             btn.setText("" if collapsed else f"  {label_text}")
+            btn.setToolTip(label_text)
             btn.setProperty("collapsed", collapsed)
             btn.style().unpolish(btn)
             btn.style().polish(btn)
@@ -296,8 +375,8 @@ class MainWindow(QMainWindow):
         t = self.theme_mgr.tokens()
         disp = get_display_font_family()
 
-        # Brand mark in active accent color
         self.brand_icon.setPixmap(render_svg_pixmap("cat_mark", t["accent"], 28))
+        self.lang_icon.setPixmap(render_svg_pixmap("globe", t["text_secondary"], 15))
 
         self.app_title_label.setStyleSheet(
             f'font-family: "{disp}", "Arial Narrow", sans-serif; '
@@ -312,17 +391,7 @@ class MainWindow(QMainWindow):
             f"font-size: 12px; letter-spacing: 1px; color: {t['text_secondary']}; background: transparent;"
         )
 
-        # Theme button text & icon
-        tm_mode = self.theme_mgr.theme_mode
-        if tm_mode == "system":
-            self.quick_theme_btn.setText("主題：系統")
-            self.quick_theme_btn.setIcon(get_icon("monitor", t["text_primary"], 15))
-        elif mode == "dark":
-            self.quick_theme_btn.setText("主題：深色")
-            self.quick_theme_btn.setIcon(get_icon("moon", t["text_primary"], 15))
-        else:
-            self.quick_theme_btn.setText("主題：淺色")
-            self.quick_theme_btn.setIcon(get_icon("sun", t["text_primary"], 15))
+        self._update_theme_btn_label()
 
         self.quick_settings_btn.setIcon(get_icon("settings", t["text_primary"], 15))
         self.collapse_btn.setIcon(get_icon("sidebar_left", t["text_secondary"], 16))
@@ -372,7 +441,13 @@ class MainWindow(QMainWindow):
                 self.theme_mgr.theme_changed.disconnect(self._on_theme_updated)
             except (RuntimeError, TypeError):
                 pass
+            try:
+                self.i18n.language_changed.disconnect(self._on_language_changed)
+            except (RuntimeError, TypeError):
+                pass
+        self.converter_view.shutdown_workers()
         self.download_view.close()
         self.converter_view.close()
+        self.compressor_view.close()
         self.settings_view.close()
         super().closeEvent(event)

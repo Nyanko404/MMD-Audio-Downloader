@@ -23,8 +23,9 @@ EYEBROW_MAP = {
     "wav": "01 / MMD WAV STUDIO",
     "download": "02 / MEDIA DOWNLOADER",
     "converter": "03 / BATCH CONVERTER",
-    "tasks": "04 / TASK QUEUE",
-    "settings": "05 / PREFERENCES",
+    "compressor": "04 / MEDIA COMPRESSOR",
+    "tasks": "05 / TASK QUEUE",
+    "settings": "06 / PREFERENCES",
 }
 
 
@@ -111,14 +112,25 @@ class HeroBannerWidget(QWidget):
         self.divider.setFixedHeight(1)
         outer.addWidget(self.divider)
 
+    def set_eyebrow(self, text: str):
+        self.eyebrow_text = text
+        self.eyebrow_label.setText(text)
+
     def set_title(self, text: str):
         self.title_text = text
         self.title_label.setText(text)
 
     def set_desc(self, desc: Union[str, List[str]]):
-        self.desc_text = desc if isinstance(desc, list) else [desc]
+        new_lines = desc if isinstance(desc, list) else [desc]
+        self.desc_text = new_lines
+        if len(new_lines) == len(self.desc_labels):
+            for lbl, line in zip(self.desc_labels, new_lines):
+                lbl.setText(line)
+            return
         for lbl in self.desc_labels:
             self.text_col.removeWidget(lbl)
+            lbl.hide()
+            lbl.setParent(None)
             lbl.deleteLater()
         self.desc_labels.clear()
         for line in self.desc_text:

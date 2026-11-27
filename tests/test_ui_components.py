@@ -5,7 +5,6 @@ Unit Tests for UI Components: ThumbnailWidget, FormatCardSelector, ThemeManager,
 import sys
 from pathlib import Path
 import pytest
-from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -111,8 +110,8 @@ def test_main_window_sidebar_and_navigation(qapp):
     """測試主視窗側邊欄收合、導覽切換與主題更新"""
     win = MainWindow()
 
-    # Navigation index checks
-    assert win.stack.count() == 5
+    # Navigation index checks (6 modules: MMD WAV, Download, Converter, Compressor, Tasks, Settings)
+    assert win.stack.count() == 6
     win._on_nav_clicked(1)
     assert win.stack.currentIndex() == 1
     assert "影音下載" in win.page_title_label.text()

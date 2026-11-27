@@ -233,8 +233,8 @@ def test_minimum_size_layout_no_clipping_and_fast_theme_switch(qapp):
         win.converter_view._add_paths_to_table([FIXTURES_DIR / "test_stereo_440hz.mp3"])
         qapp.processEvents()
 
-        # Check all 5 views for button overflow at 980x680
-        for idx in range(5):
+        # Check all 6 views for button overflow at 980x680
+        for idx in range(6):
             win._on_nav_clicked(idx)
             win.stack._clear_all_effects()
             qapp.processEvents()
@@ -249,8 +249,8 @@ def test_minimum_size_layout_no_clipping_and_fast_theme_switch(qapp):
                         f"right={btn.geometry().right()} > parent.w={p.width()}"
                     )
 
-        # Check SettingsView has no horizontal scrollbar at 980x680
-        win._on_nav_clicked(4)
+        # Check SettingsView (index 5) has no horizontal scrollbar at 980x680
+        win._on_nav_clicked(5)
         win.stack._clear_all_effects()
         qapp.processEvents()
         sa = win.settings_view.findChild(QScrollArea)
@@ -298,7 +298,12 @@ def test_minimum_size_layout_no_clipping_and_fast_theme_switch(qapp):
         qapp.processEvents()
         assert_combos_fit("Converter", win.converter_view)
 
-        win._on_nav_clicked(4)
+        win._on_nav_clicked(3)
+        win.stack._clear_all_effects()
+        qapp.processEvents()
+        assert_combos_fit("Compressor", win.compressor_view)
+
+        win._on_nav_clicked(5)
         win.stack._clear_all_effects()
         qapp.processEvents()
         assert_combos_fit("Settings", win.settings_view)
@@ -594,7 +599,7 @@ def test_empty_state_description_not_vertically_clipped(qapp):
         for w, h in ((1280, 760), (980, 680)):
             win.resize(w, h)
             win.show()
-            win._on_nav_clicked(3)
+            win._on_nav_clicked(4)
             win.stack._clear_all_effects()
             qapp.processEvents()
 

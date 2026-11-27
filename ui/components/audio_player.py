@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.ffmpeg_engine import FFmpegEngine
+from core.i18n import I18nManager, tr
 from core.utils import format_time
 from ui.components.waveform_widget import WaveformWidget
 from ui.icons import get_icon, render_svg_pixmap
@@ -48,6 +49,7 @@ class AudioPlayerWidget(QFrame):
         self._setup_ui()
         self._connect_signals()
         self.theme_mgr.theme_changed.connect(self._on_theme_changed)
+        I18nManager().language_changed.connect(self._on_language_changed)
         self._apply_theme()
 
     def _setup_ui(self):
@@ -63,7 +65,7 @@ class AudioPlayerWidget(QFrame):
         self.icon_lbl.setFixedSize(18, 18)
         header_layout.addWidget(self.icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.title_label = QLabel("預覽音訊")
+        self.title_label = QLabel(tr("player.preview_title"))
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         header_layout.addWidget(self.title_label, 1)
 
@@ -80,21 +82,21 @@ class AudioPlayerWidget(QFrame):
         controls_layout = QHBoxLayout()
         controls_layout.setSpacing(10)
 
-        self.play_btn = QPushButton("播放")
+        self.play_btn = QPushButton(tr("player.play"))
         self.play_btn.setProperty("class", "primary")
         self.play_btn.setFixedHeight(34)
         self.play_btn.setMinimumWidth(88)
         self.play_btn.setIconSize(QSize(14, 14))
         self.play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.play_btn.setToolTip("播放 / 暫停")
+        self.play_btn.setToolTip(tr("player.play_tip"))
         self.play_btn.setEnabled(False)
 
-        self.stop_btn = QPushButton("停止")
+        self.stop_btn = QPushButton(tr("player.stop"))
         self.stop_btn.setFixedHeight(34)
         self.stop_btn.setMinimumWidth(78)
         self.stop_btn.setIconSize(QSize(13, 13))
         self.stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.stop_btn.setToolTip("停止播放")
+        self.stop_btn.setToolTip(tr("player.stop_tip"))
         self.stop_btn.setEnabled(False)
 
         controls_layout.addWidget(self.play_btn)
@@ -106,7 +108,7 @@ class AudioPlayerWidget(QFrame):
         self.vol_icon.setFixedSize(16, 16)
         controls_layout.addWidget(self.vol_icon, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.vol_label = QLabel("音量")
+        self.vol_label = QLabel(tr("player.volume"))
         controls_layout.addWidget(self.vol_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.vol_slider = QSlider(Qt.Orientation.Horizontal)
@@ -161,6 +163,19 @@ class AudioPlayerWidget(QFrame):
 
     def _on_theme_changed(self, mode: str, accent: str):
         self._apply_theme()
+
+    def _on_language_changed(self, _lang: str):
+        self.retranslate()
+
+    def retranslate(self):
+        if self.current_file is None:
+            self.title_label.setText(tr("player.preview_title"))
+        is_playing = self.player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+        self.play_btn.setText(tr("player.pause") if is_playing else tr("player.play"))
+        self.play_btn.setToolTip(tr("player.play_tip"))
+        self.stop_btn.setText(tr("player.stop"))
+        self.stop_btn.setToolTip(tr("player.stop_tip"))
+        self.vol_label.setText(tr("player.volume"))
 
     def load_audio(self, file_path: Path):
         """Load an audio file into the player and generate waveform peaks."""
@@ -218,9 +233,9 @@ class AudioPlayerWidget(QFrame):
 
     def _on_playback_state_changed(self, state: QMediaPlayer.PlaybackState):
         if state == QMediaPlayer.PlaybackState.PlayingState:
-            self.play_btn.setText("暫停")
+            self.play_btn.setText(tr("player.pause"))
         else:
-            self.play_btn.setText("播放")
+            self.play_btn.setText(tr("player.play"))
         self._refresh_playback_icons()
 
     def _on_waveform_seek(self, norm_pos: float):

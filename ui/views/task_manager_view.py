@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import ConfigManager
+from core.i18n import I18nManager, tr
 from core.task_manager import TaskItem, TaskManager, TaskStatus
 from ui.components.empty_state import EmptyStateWidget
 from ui.components.hero_banner import HeroBannerWidget
@@ -51,6 +52,7 @@ class TaskManagerView(QWidget):
         self._connect_signals()
         self._refresh_all_cards()
         self.theme_mgr.theme_changed.connect(self._on_theme_changed)
+        I18nManager().language_changed.connect(self._on_language_changed)
         self._apply_theme()
 
     def _setup_ui(self):
@@ -60,10 +62,8 @@ class TaskManagerView(QWidget):
 
         # 1. Editorial Page Header
         self.hero_banner = HeroBannerWidget(
-            title="任務管理",
-            desc=[
-                "即時監控背景下載與批次轉檔佇列，掌握傳輸速率、剩餘時間與 MMD 驗證狀態。"
-            ],
+            title=tr("tasks.title"),
+            desc=[tr("tasks.desc")],
             badge_type="tasks",
         )
         main_layout.addWidget(self.hero_banner)
@@ -78,9 +78,9 @@ class TaskManagerView(QWidget):
         badges_row = QHBoxLayout()
         badges_row.setSpacing(8)
 
-        self.pill_running = QLabel("執行中 0")
-        self.pill_completed = QLabel("已完成 0")
-        self.pill_failed = QLabel("失敗 / 取消 0")
+        self.pill_running = QLabel(tr("tasks.pill_running", n=0))
+        self.pill_completed = QLabel(tr("tasks.pill_completed", n=0))
+        self.pill_failed = QLabel(tr("tasks.pill_failed", n=0))
 
         badges_row.addWidget(self.pill_running)
         badges_row.addWidget(self.pill_completed)
@@ -89,21 +89,21 @@ class TaskManagerView(QWidget):
 
         stats_layout.addStretch(1)
 
-        self.open_folder_btn = QPushButton("開啟下載目錄")
+        self.open_folder_btn = QPushButton(tr("tasks.open_dir"))
         self.open_folder_btn.setFixedHeight(34)
-        self.open_folder_btn.setMinimumWidth(122)
+        self.open_folder_btn.setMinimumWidth(116)
         self.open_folder_btn.setIconSize(QSize(14, 14))
         self.open_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.clear_btn = QPushButton("清空已結束")
+        self.clear_btn = QPushButton(tr("tasks.clear_done"))
         self.clear_btn.setFixedHeight(34)
-        self.clear_btn.setMinimumWidth(112)
+        self.clear_btn.setMinimumWidth(124)
         self.clear_btn.setIconSize(QSize(14, 14))
         self.clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.export_btn = QPushButton("匯出記錄")
+        self.export_btn = QPushButton(tr("tasks.export"))
         self.export_btn.setFixedHeight(34)
-        self.export_btn.setMinimumWidth(100)
+        self.export_btn.setMinimumWidth(96)
         self.export_btn.setIconSize(QSize(14, 14))
         self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -117,10 +117,10 @@ class TaskManagerView(QWidget):
         filter_bar.setSpacing(8)
         self.filter_group = QButtonGroup(self)
 
-        self.btn_all = QPushButton("全部任務")
-        self.btn_running = QPushButton("執行中")
-        self.btn_completed = QPushButton("已完成")
-        self.btn_failed = QPushButton("失敗 / 取消")
+        self.btn_all = QPushButton(tr("tasks.filter_all"))
+        self.btn_running = QPushButton(tr("tasks.filter_running"))
+        self.btn_completed = QPushButton(tr("tasks.filter_completed"))
+        self.btn_failed = QPushButton(tr("tasks.filter_failed"))
 
         for b in (self.btn_all, self.btn_running, self.btn_completed, self.btn_failed):
             b.setCheckable(True)
@@ -148,9 +148,9 @@ class TaskManagerView(QWidget):
 
         self.empty_state = EmptyStateWidget(
             icon_text="tasks",
-            title="目前沒有任何任務",
-            description="您可以前往「影音下載」貼上網路連結，或至「MMD WAV 專區」轉換本機音訊檔案。",
-            action_text="前往影音下載",
+            title=tr("tasks.empty_title"),
+            description=tr("tasks.empty_desc"),
+            action_text=tr("tasks.empty_action"),
             action_callback=lambda: self.play_audio_requested.emit("__nav_download__"),
         )
         self.cards_layout.addWidget(self.empty_state)
@@ -256,9 +256,9 @@ class TaskManagerView(QWidget):
         completed = len([t for t in tasks if t.status == TaskStatus.COMPLETED])
         failed = len([t for t in tasks if t.status in (TaskStatus.FAILED, TaskStatus.CANCELLED)])
 
-        self.pill_running.setText(f"執行中 {running}")
-        self.pill_completed.setText(f"已完成 {completed}")
-        self.pill_failed.setText(f"失敗 / 取消 {failed}")
+        self.pill_running.setText(tr("tasks.pill_running", n=running))
+        self.pill_completed.setText(tr("tasks.pill_completed", n=completed))
+        self.pill_failed.setText(tr("tasks.pill_failed", n=failed))
 
     def _on_task_added(self, task_id: str):
         task = self.task_manager.get_task(task_id)
@@ -294,7 +294,7 @@ class TaskManagerView(QWidget):
             else:
                 subprocess.Popen(["xdg-open", out_dir])
         else:
-            QMessageBox.warning(self, "資料夾不存在", f"找不到下載目錄:\n{out_dir}")
+            QMessageBox.warning(self, tr("tasks.dir_missing_title"), tr("tasks.dir_missing_msg", path=out_dir))
 
     def _clear_completed(self):
         tasks = self.task_manager.get_all_tasks()
@@ -305,17 +305,17 @@ class TaskManagerView(QWidget):
                 removed += 1
         ToastManager.show_toast(
             self,
-            title="已清理任務清單",
-            message=f"已移除 {removed} 筆已完成或已結束的任務紀錄",
+            title=tr("tasks.cleared_title"),
+            message=tr("tasks.cleared_msg", n=removed),
             toast_type=ToastType.INFO,
         )
 
     def _export_history(self):
         file_path, _ = QFileDialog.getSaveFileName(
             self,
-            "匯出任務記錄",
+            tr("tasks.export_title"),
             "task_history.json",
-            "JSON 檔案 (*.json);;所有檔案 (*.*)",
+            "JSON Files (*.json);;All Files (*.*)",
         )
         if file_path:
             tasks = [t.to_dict() for t in self.task_manager.get_all_tasks()]
@@ -324,12 +324,33 @@ class TaskManagerView(QWidget):
                     json.dump(tasks, f, ensure_ascii=False, indent=2)
                 ToastManager.show_toast(
                     self,
-                    title="匯出成功",
-                    message=f"已儲存任務記錄至：{Path(file_path).name}",
+                    title=tr("tasks.export_ok"),
+                    message=tr("tasks.export_ok_msg", name=Path(file_path).name),
                     toast_type=ToastType.SUCCESS,
                 )
             except Exception as e:
-                QMessageBox.critical(self, "匯出失敗", f"無法寫入檔案: {e}")
+                QMessageBox.critical(self, tr("tasks.export_fail"), tr("tasks.export_fail_msg", err=e))
 
     def _on_theme_changed(self, mode: str, accent: str):
         self._apply_theme()
+
+    def _on_language_changed(self, _lang: str):
+        self.retranslate()
+
+    def retranslate(self):
+        self.hero_banner.set_eyebrow(tr("eyebrow.tasks"))
+        self.hero_banner.set_title(tr("tasks.title"))
+        self.hero_banner.set_desc([tr("tasks.desc")])
+        self.open_folder_btn.setText(tr("tasks.open_dir"))
+        self.clear_btn.setText(tr("tasks.clear_done"))
+        self.export_btn.setText(tr("tasks.export"))
+        self.btn_all.setText(tr("tasks.filter_all"))
+        self.btn_running.setText(tr("tasks.filter_running"))
+        self.btn_completed.setText(tr("tasks.filter_completed"))
+        self.btn_failed.setText(tr("tasks.filter_failed"))
+        self.empty_state.title_lbl.setText(tr("tasks.empty_title"))
+        if self.empty_state.desc_lbl is not None:
+            self.empty_state.desc_lbl.setText(tr("tasks.empty_desc"))
+        if self.empty_state.action_btn is not None:
+            self.empty_state.action_btn.setText(tr("tasks.empty_action"))
+        self._update_stats_display()

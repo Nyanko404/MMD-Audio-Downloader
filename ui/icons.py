@@ -174,6 +174,30 @@ SVG_ICONS: Dict[str, str] = {
         '<polygon points="12,3 2,8 12,13 22,8" fill="none" stroke="{color}" stroke-width="1.8" stroke-linejoin="round"/>'
         '<path d="M2 13l10 5 10-5M2 17l10 5 10-5" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
     ),
+    "compress": (
+        '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" '
+        'fill="none" stroke="{color}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "globe": (
+        '<circle cx="12" cy="12" r="9" fill="none" stroke="{color}" stroke-width="1.8"/>'
+        '<path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" '
+        'fill="none" stroke="{color}" stroke-width="1.7" stroke-linecap="round"/>'
+    ),
+    "image": (
+        '<rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="{color}" stroke-width="1.8"/>'
+        '<circle cx="8.5" cy="9.5" r="1.5" fill="{color}"/>'
+        '<path d="M21 16l-5-5L5 20" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "alert": (
+        '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" '
+        'fill="none" stroke="{color}" stroke-width="1.8" stroke-linejoin="round"/>'
+        '<path d="M12 9v4M12 17h.01" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round"/>'
+    ),
+    "gauge": (
+        '<path d="M12 14l4-4M3.3 17a10 10 0 1 1 17.4 0" '
+        'fill="none" stroke="{color}" stroke-width="1.9" stroke-linecap="round"/>'
+        '<circle cx="12" cy="14" r="1.5" fill="{color}"/>'
+    ),
     "cat_mark": (
         '<g transform="scale(0.24)">'
         '<rect width="100" height="100" rx="50" fill="{color}"/>'

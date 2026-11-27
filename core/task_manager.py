@@ -19,6 +19,7 @@ from PySide6.QtCore import QObject, Signal
 
 from core.downloader_engine import DownloaderEngine
 from core.ffmpeg_engine import FFmpegEngine
+from core.i18n import tr
 from core.utils import format_speed, format_time, get_unique_filename, sanitize_filename
 
 
@@ -33,6 +34,7 @@ class TaskStatus(str, Enum):
 class TaskType(str, Enum):
     DOWNLOAD = "影音下載"
     CONVERT = "本機轉檔"
+    COMPRESS = "檔案壓縮"
 
 
 @dataclass
@@ -42,7 +44,7 @@ class TaskItem:
     title: str
     source: str  # URL or source file path
     target_format: str = "WAV"
-    mode: str = "mmd_wav"  # "mmd_wav", "audio", "video"
+    mode: str = "mmd_wav"  # "mmd_wav", "audio", "video", "compress"
     output_dir: str = ""
     output_file: str = ""
 
@@ -51,6 +53,12 @@ class TaskItem:
     audio_codec: str = ""
     video_quality: str = "best"
     video_codec: str = "h264"
+    resolution: str = "original"
+    fps: Optional[float] = None
+    crf: Optional[int] = None
+    gif_colors: int = 256
+    export_mmd_wav: bool = False
+    compress_spec: Optional[Any] = None
     sample_rate: int = 44100
     channels: int = 2
     bit_depth: int = 16
@@ -85,7 +93,7 @@ class TaskItem:
     def cancel(self):
         self._is_cancelled = True
         self.status = TaskStatus.CANCELLED
-        self.message = "已取消"
+        self.message = tr("common.cancelled")
 
     def is_cancelled(self) -> bool:
         return self._is_cancelled
@@ -185,7 +193,11 @@ class TaskManager:
         trim_start: Optional[float] = None,
         trim_end: Optional[float] = None,
         remove_silence: bool = False,
-        normalize: bool = False
+        normalize: bool = False,
+        fps: Optional[float] = None,
+        crf: Optional[int] = None,
+        gif_colors: int = 256,
+        export_mmd_wav: bool = False,
     ) -> TaskItem:
         task_id = str(uuid.uuid4())
         item = TaskItem(
@@ -200,6 +212,11 @@ class TaskManager:
             audio_codec=audio_codec,
             video_quality=video_quality,
             video_codec=video_codec,
+            resolution=video_quality,
+            fps=fps,
+            crf=crf,
+            gif_colors=gif_colors,
+            export_mmd_wav=export_mmd_wav,
             sample_rate=sample_rate,
             channels=channels,
             bit_depth=bit_depth,
@@ -235,7 +252,12 @@ class TaskManager:
         trim_start: Optional[float] = None,
         trim_end: Optional[float] = None,
         remove_silence: bool = False,
-        normalize: bool = False
+        normalize: bool = False,
+        resolution: str = "original",
+        fps: Optional[float] = None,
+        crf: Optional[int] = None,
+        gif_colors: int = 256,
+        export_mmd_wav: bool = False,
     ) -> TaskItem:
         task_id = str(uuid.uuid4())
         item = TaskItem(
@@ -249,6 +271,11 @@ class TaskManager:
             audio_quality=audio_quality,
             audio_codec=audio_codec,
             video_codec=video_codec,
+            resolution=resolution,
+            fps=fps,
+            crf=crf,
+            gif_colors=gif_colors,
+            export_mmd_wav=export_mmd_wav,
             sample_rate=sample_rate,
             channels=channels,
             bit_depth=bit_depth,
@@ -270,6 +297,38 @@ class TaskManager:
     # Backward-compatible alias used by batch converter
     add_conversion_task = add_convert_task
 
+    def add_compress_task(
+        self,
+        input_file: Path,
+        output_dir: str,
+        spec: Any,
+    ) -> TaskItem:
+        task_id = str(uuid.uuid4())
+        container = (getattr(spec, "container", "MP4") or "MP4").upper()
+        item = TaskItem(
+            task_id=task_id,
+            task_type=TaskType.COMPRESS,
+            title=input_file.name,
+            source=str(input_file),
+            target_format=container,
+            mode="compress",
+            output_dir=output_dir,
+            video_codec=getattr(spec, "video_codec", "hevc"),
+            audio_codec=getattr(spec, "audio_codec", "aac"),
+            resolution=getattr(spec, "resolution", "original"),
+            fps=getattr(spec, "fps", None),
+            crf=getattr(spec, "crf", None),
+            compress_spec=spec,
+            max_retries=0,
+        )
+
+        with self._lock:
+            self.tasks[task_id] = item
+
+        self.signals.task_added.emit(task_id)
+        self._submit_task(item)
+        return item
+
     def _submit_task(self, item: TaskItem) -> None:
         future = self.executor.submit(self._run_task_worker, item)
         with self._lock:
@@ -280,12 +339,14 @@ class TaskManager:
             return
 
         item.status = TaskStatus.RUNNING
-        item.message = "開始處理..."
+        item.message = tr("worker.starting")
         self.signals.task_updated.emit(item.task_id)
 
         try:
             if item.task_type == TaskType.DOWNLOAD:
                 self._execute_download(item)
+            elif item.task_type == TaskType.COMPRESS:
+                self._execute_compression(item)
             else:
                 self._execute_conversion(item)
 
@@ -293,30 +354,30 @@ class TaskManager:
                 item.status = TaskStatus.COMPLETED
                 item.progress = 100.0
                 item.finished_at = time.time()
-                item.message = "完成"
+                item.message = tr("worker.completed")
                 self.signals.task_completed.emit(item.task_id)
                 self._save_history()
 
         except InterruptedError:
             item.status = TaskStatus.CANCELLED
-            item.message = "已被使用者取消"
+            item.message = tr("worker.cancelled")
             self.signals.task_cancelled.emit(item.task_id)
 
         except Exception as e:
             if item.is_cancelled():
                 item.status = TaskStatus.CANCELLED
-                item.message = "已取消"
+                item.message = tr("common.cancelled")
                 self.signals.task_cancelled.emit(item.task_id)
                 return
 
             if item.retry_count < item.max_retries:
                 item.retry_count += 1
-                item.message = f"暫時失敗，即將重試 ({item.retry_count}/{item.max_retries})..."
+                item.message = tr("worker.retrying", cur=item.retry_count, max=item.max_retries)
                 self.signals.task_updated.emit(item.task_id)
                 for _ in range(10):
                     if item.is_cancelled():
                         item.status = TaskStatus.CANCELLED
-                        item.message = "已取消"
+                        item.message = tr("common.cancelled")
                         self.signals.task_cancelled.emit(item.task_id)
                         return
                     time.sleep(0.2)
@@ -325,7 +386,7 @@ class TaskManager:
 
             item.status = TaskStatus.FAILED
             item.error_message = str(e)
-            item.message = f"錯誤: {str(e)}"
+            item.message = tr("worker.error_prefix", err=str(e))
             item.finished_at = time.time()
             self.signals.task_failed.emit(item.task_id, str(e))
             self._save_history()
@@ -344,7 +405,7 @@ class TaskManager:
                 item.total_bytes = int(p_info.get("total_bytes") or p_info.get("total_bytes_estimate") or 0)
                 spd_str = format_speed(item.speed)
                 eta_str = format_time(item.eta)
-                item.message = f"下載中... {item.progress:.1f}% ({spd_str}, 剩餘 {eta_str})"
+                item.message = tr("worker.downloading_eta", pct=item.progress, spd=spd_str, eta=eta_str)
                 self.signals.task_updated.emit(item.task_id)
             elif status in ("converting", "merging"):
                 pct = p_info.get("percentage")
@@ -372,7 +433,11 @@ class TaskManager:
             trim_start=item.trim_start,
             trim_end=item.trim_end,
             remove_silence=item.remove_silence,
-            normalize=item.normalize
+            normalize=item.normalize,
+            fps=item.fps,
+            crf=item.crf,
+            gif_colors=item.gif_colors,
+            export_mmd_wav=item.export_mmd_wav,
         )
 
         item.output_file = str(output_path)
@@ -402,7 +467,7 @@ class TaskManager:
 
         if item.mode == "mmd_wav":
             target_path = get_unique_filename(output_dir / f"{title_clean}.wav")
-            item.message = "正在進行 MMD WAV 轉檔..."
+            item.message = tr("worker.converting_mmd_wav")
             self.signals.task_updated.emit(item.task_id)
 
             verification = self.ffmpeg_engine.convert_to_mmd_wav(
@@ -432,7 +497,7 @@ class TaskManager:
             else:
                 ext = item.target_format.lower()
             target_path = get_unique_filename(output_dir / f"{title_clean}.{ext}")
-            item.message = f"正在轉檔為 {item.target_format}..."
+            item.message = tr("worker.converting_fmt", fmt=item.target_format)
             self.signals.task_updated.emit(item.task_id)
 
             self.ffmpeg_engine.convert_media(
@@ -447,9 +512,46 @@ class TaskManager:
                 sample_rate=item.sample_rate if item.target_format.upper() in ("WAV", "FLAC") else None,
                 channels=item.channels,
                 bit_depth=item.bit_depth,
-                flac_level=item.flac_level
+                flac_level=item.flac_level,
+                resolution=item.resolution,
+                fps=item.fps,
+                crf=item.crf,
+                gif_colors=item.gif_colors,
+                export_mmd_wav=item.export_mmd_wav,
             )
             item.output_file = str(target_path)
+
+    def _execute_compression(self, item: TaskItem) -> None:
+        input_file = Path(item.source)
+        if not input_file.exists():
+            raise FileNotFoundError(f"找不到來源檔案: {item.source}")
+
+        output_dir = Path(item.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        def on_progress(pct: float, msg: str):
+            if item.is_cancelled():
+                raise InterruptedError("壓縮取消")
+            item.progress = round(pct, 1)
+            item.message = msg
+            self.signals.task_updated.emit(item.task_id)
+
+        spec = item.compress_spec
+        ext = (getattr(spec, "container", None) or item.target_format or "MP4").lower()
+        title_clean = sanitize_filename(f"{input_file.stem}_compressed")
+        target_path = get_unique_filename(output_dir / f"{title_clean}.{ext}")
+
+        item.message = tr("worker.compressing_fmt", fmt=ext.upper())
+        self.signals.task_updated.emit(item.task_id)
+
+        self.ffmpeg_engine.compress_media(
+            input_path=input_file,
+            output_path=target_path,
+            spec=spec,
+            progress_callback=on_progress,
+            cancel_check=item.is_cancelled,
+        )
+        item.output_file = str(target_path)
 
     def cancel_task(self, task_id: str) -> bool:
         with self._lock:
@@ -515,9 +617,13 @@ class TaskManager:
                 status_str = r.get("status", TaskStatus.COMPLETED.value)
                 tt_str = r.get("task_type", TaskType.DOWNLOAD.value)
 
+                task_type_val = (
+                    TaskType.COMPRESS if "壓縮" in tt_str
+                    else (TaskType.CONVERT if "轉檔" in tt_str else TaskType.DOWNLOAD)
+                )
                 item = TaskItem(
                     task_id=tid,
-                    task_type=TaskType.CONVERT if "轉檔" in tt_str else TaskType.DOWNLOAD,
+                    task_type=task_type_val,
                     title=r.get("title", ""),
                     source=r.get("source", ""),
                     target_format=r.get("target_format", "WAV"),

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Dict, Tuple
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QFontDatabase, QPalette
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QWidget
 
 from core.config import ConfigManager
 from core.utils import get_app_dir
@@ -343,7 +343,7 @@ class ThemeManager(QObject):
                 app.setStyleSheet("")
             styled = set()
             for top_w in app.topLevelWidgets():
-                if top_w.isWindow() and not getattr(top_w, "_is_closed", False):
+                if isinstance(top_w, (QMainWindow, QDialog)) and not getattr(top_w, "_is_closed", False):
                     top_w.setStyleSheet(qss)
                     styled.add(top_w)
             if target_widget and target_widget not in styled:
@@ -367,7 +367,7 @@ class ThemeManager(QObject):
         return f"""
         /* Global Reset - Base Theme: {'#141519' if dark else '#F5F6F9'} | Accent: {t['accent']} */
         QWidget {{
-            font-family: "{body_font}", "Microsoft JhengHei UI", "Segoe UI", sans-serif;
+            font-family: "{body_font}", "Microsoft JhengHei UI", "Microsoft YaHei UI", "Yu Gothic UI", "Segoe UI", sans-serif;
             font-size: 13px;
             color: {t['text_primary']};
         }}
@@ -932,5 +932,52 @@ class ThemeManager(QObject):
             padding: 2px 8px;
             font-weight: 600;
             font-size: 11.5px;
+        }}
+
+        /* Header Language Selector */
+        QComboBox[class="lang_combo"] {{
+            background-color: {t['bg_card']};
+            color: {t['text_primary']};
+            border: 1px solid {t['border']};
+            border-radius: 5px;
+            padding: 4px 6px 4px 10px;
+            min-width: 96px;
+            min-height: 22px;
+            font-size: 12.5px;
+            font-weight: 500;
+        }}
+        QComboBox[class="lang_combo"]:hover {{
+            background-color: {t['bg_hover']};
+            border-color: {t['accent']};
+        }}
+
+        /* TabWidget (Compressor Dual-Mode) */
+        QTabWidget::pane {{
+            border: 1px solid {t['border']};
+            border-radius: 6px;
+            background-color: {t['bg_card']};
+            top: -1px;
+        }}
+        QTabBar::tab {{
+            background-color: {t['bg_card_alt']};
+            color: {t['text_secondary']};
+            border: 1px solid {t['border']};
+            border-bottom: none;
+            border-top-left-radius: 5px;
+            border-top-right-radius: 5px;
+            padding: 8px 18px;
+            margin-right: 4px;
+            font-size: 13px;
+            font-weight: 600;
+        }}
+        QTabBar::tab:hover {{
+            background-color: {t['bg_hover']};
+            color: {t['text_primary']};
+        }}
+        QTabBar::tab:selected {{
+            background-color: {t['bg_card']};
+            color: {t['accent_title']};
+            border-color: {t['border']};
+            border-top: 2px solid {t['accent']};
         }}
         """
