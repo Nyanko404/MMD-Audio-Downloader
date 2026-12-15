@@ -36,7 +36,7 @@ def test_vector_svg_icons_all_render(qapp):
     for name in SVG_ICONS.keys():
         pix = render_svg_pixmap(name, "#AF485B", 18)
         assert not pix.isNull(), f"Icon pixmap null for {name}"
-        assert pix.devicePixelRatio() == 2.0
+        assert pix.devicePixelRatio() >= 2.0
         icon = get_icon(name, "#262524", 18)
         assert not icon.isNull(), f"QIcon null for {name}"
 
@@ -51,29 +51,32 @@ def test_editorial_theme_tokens_and_qss_validity(qapp):
         tm.set_accent_color("#AF485B")
         tm.set_theme_mode("light")
         t_light = tm.tokens()
-        assert t_light["bg_main"] == "#F5F1EC"
-        assert t_light["text_primary"] == "#262524"
-        assert t_light["accent"] == "#AF485B"
-        assert t_light["accent_soft"] == "#EAD4D8"
+        from ui.m3.color import build_scheme
+        m_light = build_scheme("#AF485B", False)
+        assert t_light["bg_main"] == m_light["surface"]
+        assert t_light["text_primary"] == m_light["onSurface"]
+        assert t_light["accent"] == m_light["primary"]
+        assert t_light["accent_soft"] == m_light["primaryContainer"]
 
         qss_light = tm.generate_stylesheet()
         assert qss_light.count("{") == qss_light.count("}"), "Unbalanced braces in Light QSS"
-        assert "#F5F1EC" in qss_light
+        assert m_light["surface"] in qss_light
         assert "#AF485B" in qss_light
 
         tm.set_theme_mode("dark")
         t_dark = tm.tokens()
-        assert t_dark["bg_main"] == "#181716"
-        assert t_dark["text_primary"] == "#F5F1EC"
-        assert t_dark["accent_title"] == "#E1A8B4"
+        m_dark = build_scheme("#AF485B", True)
+        assert t_dark["bg_main"] == m_dark["surface"]
+        assert t_dark["text_primary"] == m_dark["onSurface"]
+        assert t_dark["accent_title"] == m_dark["primary"]
 
         qss_dark = tm.generate_stylesheet()
         assert qss_dark.count("{") == qss_dark.count("}"), "Unbalanced braces in Dark QSS"
-        assert "#181716" in qss_dark
-        assert "#E1A8B4" in qss_dark
+        assert m_dark["surface"] in qss_dark
+        assert m_dark["primary"] in qss_dark
 
         disp = get_display_font_family()
-        assert disp in ("Barlow Condensed", "Bahnschrift SemiBold Condensed", "Arial Narrow", "Segoe UI")
+        assert disp in ("Segoe UI Variable Display", "Segoe UI", "Noto Sans TC")
     finally:
         tm.set_theme_mode(orig_mode)
         tm.set_accent_color(orig_accent)

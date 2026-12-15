@@ -143,22 +143,23 @@ class HeroBannerWidget(QWidget):
     def _apply_theme_styles(self):
         t = self.theme_mgr.tokens()
         disp = get_display_font_family()
+        s = self.theme_mgr.ui_scale
 
         self.dot_label.setStyleSheet(
             f"background-color: {t['accent']}; border-radius: 3px;"
         )
         self.eyebrow_label.setStyleSheet(
             f'font-family: "{disp}", "Arial Narrow", sans-serif; '
-            f"font-size: 12px; font-weight: 600; letter-spacing: 2px; "
+            f"font-size: {max(10, int(round(12 * s)))}px; font-weight: 600; letter-spacing: 2px; "
             f"color: {t['accent_title']}; background: transparent;"
         )
         self.title_label.setStyleSheet(
-            f"font-size: 24px; font-weight: 700; color: {t['text_primary']}; "
+            f"font-size: {max(20, int(round(28 * s)))}px; font-weight: 700; color: {t['text_primary']}; "
             f"background: transparent; padding: 0px;"
         )
         for lbl in self.desc_labels:
             lbl.setStyleSheet(
-                f"font-size: 13px; color: {t['text_secondary']}; "
+                f"font-size: {max(11, int(round(13 * s)))}px; color: {t['text_secondary']}; "
                 f"background: transparent; padding: 0px;"
             )
         self.divider.setStyleSheet(

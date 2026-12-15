@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.i18n import I18nManager, tr
+from ui.m3.widgets import M3Button
 from ui.icons import render_svg_pixmap
 from ui.theme import ThemeManager, get_display_font_family
 
@@ -105,7 +106,7 @@ class ThumbnailWidget(QFrame):
         self.status_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.status_text.setWordWrap(True)
 
-        self.retry_btn = QPushButton(tr("common.retry"))
+        self.retry_btn = M3Button(tr("common.retry"))
         self.retry_btn.setMaximumWidth(84)
         self.retry_btn.setFixedHeight(26)
         self.retry_btn.setVisible(False)
@@ -123,7 +124,7 @@ class ThumbnailWidget(QFrame):
         icon_name = "refresh" if self._state == "loading" else "film"
         self.status_icon.setPixmap(render_svg_pixmap(icon_name, t["text_muted"], 24))
         self.status_icon.setStyleSheet("background: transparent;")
-        self.status_text.setStyleSheet(f"color: {t['text_muted']}; font-size: 11.5px; background: transparent;")
+        self.status_text.setStyleSheet(f"color: {t['text_muted']}; font-size: 12px; background: transparent;")
 
     def load_url(self, url: str):
         if not url:

@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -47,7 +46,10 @@ from core.ffmpeg_engine import MediaInfo
 from core.i18n import I18nManager, tr
 from core.task_manager import TaskManager, TaskStatus
 from core.utils import format_bytes
+from ui.m3.widgets import M3Button, M3ProgressBar
 from ui.components.hero_banner import HeroBannerWidget
+from ui.components.responsive_container import CenteredPageContainer
+from ui.components.styled_dialog import StyledDialog
 from ui.components.toast import ToastManager, ToastType
 from ui.icons import get_icon, render_svg_pixmap
 from ui.theme import ThemeManager, get_display_font_family
@@ -91,7 +93,7 @@ class CompressorView(QWidget):
 
     def _make_combo(self, items: List[Tuple[str, Any]], default_index: int = 0) -> QComboBox:
         cb = QComboBox()
-        cb.setFixedHeight(34)
+        cb.setFixedHeight(48)
         for label_spec, data in items:
             lbl = label_spec[8:] if label_spec.startswith("literal:") else tr(label_spec)
             cb.addItem(lbl, data)
@@ -109,11 +111,14 @@ class CompressorView(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.setContentsMargins(28, 20, 28, 24)
-        layout.setSpacing(14)
+        self._page_container = CenteredPageContainer(
+            max_width=1080,
+            h_margin=32,
+            v_margin_top=24,
+            v_margin_bottom=28,
+            spacing=16,
+        )
+        layout = self._page_container.content_layout
 
         # 1. Editorial Page Header (04 / MEDIA COMPRESSOR)
         self.hero_banner = HeroBannerWidget(
@@ -137,7 +142,7 @@ class CompressorView(QWidget):
         self.file_name_lbl = QLabel(tr("comp.drop_title"))
         self.file_name_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
 
-        self.pick_file_btn = QPushButton(tr("comp.select_file"))
+        self.pick_file_btn = M3Button(tr("comp.select_file"))
         self.pick_file_btn.setProperty("class", "accent")
         self.pick_file_btn.setFixedHeight(34)
         self.pick_file_btn.setMinimumWidth(128)
@@ -254,18 +259,17 @@ class CompressorView(QWidget):
         preset_row.setSpacing(8)
         self.presets_lbl = QLabel(tr("comp.presets_label"))
         self.presets_lbl.setProperty("class", "field_label")
-        self.presets_lbl.setFixedWidth(86)
         preset_row.addWidget(self.presets_lbl)
 
-        self.preset_light_btn = QPushButton(tr("comp.preset_light"))
-        self.preset_social_btn = QPushButton(tr("comp.preset_social"))
-        self.preset_extreme_btn = QPushButton(tr("comp.preset_extreme"))
+        self.preset_light_btn = M3Button(tr("comp.preset_light"))
+        self.preset_social_btn = M3Button(tr("comp.preset_social"))
+        self.preset_extreme_btn = M3Button(tr("comp.preset_extreme"))
         for pb in (self.preset_light_btn, self.preset_social_btn, self.preset_extreme_btn):
             pb.setProperty("class", "toggle_btn")
             pb.setCheckable(True)
             pb.setFixedHeight(34)
             pb.setCursor(Qt.CursorShape.PointingHandCursor)
-            pb.setStyleSheet("QPushButton { padding: 4px 10px; font-size: 12px; }")
+            pb.setStyleSheet("QPushButton { padding: 4px 10px; font-size: 13px; }")
             preset_row.addWidget(pb, 1)
         self.preset_social_btn.setChecked(True)
         smart_layout.addLayout(preset_row)
@@ -285,7 +289,6 @@ class CompressorView(QWidget):
         target_row.setSpacing(10)
         self.target_size_lbl = QLabel(tr("comp.target_size_lbl"))
         self.target_size_lbl.setProperty("class", "field_label")
-        self.target_size_lbl.setFixedWidth(74)
 
         self.target_size_spin = QDoubleSpinBox()
         self.target_size_spin.setRange(0.5, 10000.0)
@@ -293,7 +296,7 @@ class CompressorView(QWidget):
         self.target_size_spin.setSingleStep(5.0)
         self.target_size_spin.setDecimals(1)
         self.target_size_spin.setSuffix(" MB")
-        self.target_size_spin.setFixedHeight(34)
+        self.target_size_spin.setFixedHeight(48)
         self.target_size_spin.setFixedWidth(130)
 
         self.target_calc_lbl = QLabel("")
@@ -334,7 +337,7 @@ class CompressorView(QWidget):
         self.c_crf_spin.setRange(0, 51)
         self.c_crf_spin.setValue(23)
         self.c_crf_spin.setPrefix("CRF ")
-        self.c_crf_spin.setFixedHeight(34)
+        self.c_crf_spin.setFixedHeight(48)
 
         self.c_br_wrap = QWidget()
         br_h = QHBoxLayout(self.c_br_wrap)
@@ -344,7 +347,7 @@ class CompressorView(QWidget):
         self.c_br_spin.setRange(0.1, 100000.0)
         self.c_br_spin.setValue(2500.0)
         self.c_br_spin.setDecimals(1)
-        self.c_br_spin.setFixedHeight(34)
+        self.c_br_spin.setFixedHeight(48)
         self.c_br_unit_combo = self._make_combo([
             ("literal:kbps", "kbps"),
             ("literal:Mbps", "mbps"),
@@ -387,7 +390,6 @@ class CompressorView(QWidget):
         def _add_field(row: int, col_pair: int, key: str, widget: QWidget) -> QLabel:
             lbl = QLabel(tr(key))
             lbl.setProperty("class", "field_label")
-            lbl.setFixedWidth(106)
             self._field_labels.append((lbl, key))
             custom_grid.addWidget(lbl, row, col_pair * 2)
             custom_grid.addWidget(widget, row, col_pair * 2 + 1)
@@ -395,6 +397,7 @@ class CompressorView(QWidget):
 
         _add_field(0, 0, "comp.custom_container", self.c_container_combo)
         _add_field(0, 1, "comp.custom_vcodec", self.c_vcodec_combo)
+        self.c_rc_combo.setMinimumWidth(182)
         _add_field(1, 0, "comp.custom_rc", self.c_rc_combo)
         self.c_rc_val_lbl = _add_field(1, 1, "comp.custom_crf", self.c_crf_spin)
         custom_grid.addWidget(self.c_br_wrap, 1, 3)
@@ -403,8 +406,8 @@ class CompressorView(QWidget):
         _add_field(3, 0, "comp.custom_acodec", self.c_acodec_combo)
         _add_field(3, 1, "comp.custom_abr", self.c_abr_combo)
 
-        custom_grid.setColumnStretch(1, 1)
-        custom_grid.setColumnStretch(3, 1)
+        custom_grid.setColumnStretch(1, 3)
+        custom_grid.setColumnStretch(3, 2)
 
         self.mode_tabs.addTab(smart_tab, tr("comp.tab_smart"))
         self.mode_tabs.addTab(custom_tab, tr("comp.tab_custom"))
@@ -421,14 +424,13 @@ class CompressorView(QWidget):
         dir_row.setSpacing(8)
         self.save_dir_lbl = QLabel(tr("common.save_dir"))
         self.save_dir_lbl.setProperty("class", "field_label")
-        self.save_dir_lbl.setFixedWidth(74)
         self._field_labels.append((self.save_dir_lbl, "common.save_dir"))
 
         self.save_dir_input = QLineEdit(self.config_mgr.get().output_dir)
         self.save_dir_input.setReadOnly(True)
-        self.save_dir_input.setFixedHeight(35)
+        self.save_dir_input.setFixedHeight(48)
 
-        self.browse_dir_btn = QPushButton(tr("common.browse"))
+        self.browse_dir_btn = M3Button(tr("common.browse"))
         self.browse_dir_btn.setFixedHeight(35)
         self.browse_dir_btn.setMinimumWidth(100)
         self.browse_dir_btn.setIconSize(QSize(14, 14))
@@ -439,16 +441,18 @@ class CompressorView(QWidget):
         dir_row.addWidget(self.browse_dir_btn)
         out_v.addLayout(dir_row)
 
-        # Action row
+        # Action row (right-aligned)
         cta_row = QHBoxLayout()
         cta_row.setSpacing(10)
-        self.compress_btn = QPushButton(tr("comp.btn_start"))
+        cta_row.addStretch(1)
+        self.compress_btn = M3Button(tr("comp.btn_start"))
         self.compress_btn.setProperty("class", "primary")
         self.compress_btn.setFixedHeight(42)
+        self.compress_btn.setMinimumWidth(220)
         self.compress_btn.setIconSize(QSize(16, 16))
         self.compress_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.cancel_btn = QPushButton(tr("comp.btn_cancel"))
+        self.cancel_btn = M3Button(tr("comp.btn_cancel"))
         self.cancel_btn.setProperty("class", "danger")
         self.cancel_btn.setFixedHeight(42)
         self.cancel_btn.setMinimumWidth(106)
@@ -456,8 +460,8 @@ class CompressorView(QWidget):
         self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cancel_btn.setVisible(False)
 
-        cta_row.addWidget(self.compress_btn, 1)
         cta_row.addWidget(self.cancel_btn)
+        cta_row.addWidget(self.compress_btn)
         out_v.addLayout(cta_row)
 
         # Progress bar row
@@ -472,7 +476,7 @@ class CompressorView(QWidget):
         self.prog_pct_lbl = QLabel("0%")
         pw_top.addWidget(self.prog_msg_lbl, 1)
         pw_top.addWidget(self.prog_pct_lbl)
-        self.prog_bar = QProgressBar()
+        self.prog_bar = M3ProgressBar()
         self.prog_bar.setRange(0, 100)
         self.prog_bar.setValue(0)
         self.prog_bar.setFixedHeight(6)
@@ -483,7 +487,7 @@ class CompressorView(QWidget):
         layout.addWidget(out_card)
         layout.addStretch(1)
 
-        scroll.setWidget(content)
+        scroll.setWidget(self._page_container)
         outer.addWidget(scroll)
 
     def _connect_signals(self):
@@ -560,7 +564,7 @@ class CompressorView(QWidget):
         try:
             info = self.ffmpeg_engine.probe_media(file_path)
         except Exception as e:
-            QMessageBox.critical(self, tr("common.error"), str(e))
+            StyledDialog.critical(self, tr("common.error"), str(e))
             return
 
         self.current_file = file_path
@@ -812,7 +816,7 @@ class CompressorView(QWidget):
                 tr("comp.est_result", orig=orig_str, est=est_str, pct=max(0.0, est.saved_pct), saved=saved_str)
             )
             self.est_value_lbl.setStyleSheet(
-                f"font-size: 15px; font-weight: 700; color: {t['success']}; background: transparent;"
+                f"font-size: 16px; font-weight: 700; color: {t['success']}; background: transparent;"
             )
         else:
             diff_str = format_bytes(abs(est.saved_bytes))
@@ -820,12 +824,12 @@ class CompressorView(QWidget):
                 tr("comp.est_larger", orig=orig_str, est=est_str, pct=abs(est.saved_pct), diff=diff_str)
             )
             self.est_value_lbl.setStyleSheet(
-                f"font-size: 15px; font-weight: 700; color: {t['warning']}; background: transparent;"
+                f"font-size: 16px; font-weight: 700; color: {t['warning']}; background: transparent;"
             )
 
     def _start_compression(self):
         if not self.current_file or not self.current_file.exists():
-            QMessageBox.warning(self, tr("common.warning"), tr("comp.no_file_msg"))
+            StyledDialog.warning(self, tr("common.warning"), tr("comp.no_file_msg"))
             return
 
         spec = self.build_current_spec()
@@ -958,11 +962,11 @@ class CompressorView(QWidget):
             f"font-size: 14px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
         )
         self.slider_readout_lbl.setStyleSheet(
-            f"font-size: 12.5px; font-weight: 700; color: {t['accent_title']}; background: transparent;"
+            f"font-size: 13px; font-weight: 700; color: {t['accent_title']}; background: transparent;"
         )
         self._smart_div.setStyleSheet(f"background-color: {t['border']}; border: none;")
         self.prog_pct_lbl.setStyleSheet(
-            f'font-family: "{disp}", sans-serif; font-size: 13.5px; font-weight: 700; '
+            f'font-family: "{disp}", sans-serif; font-size: 14px; font-weight: 700; '
             f"color: {t['accent_title']}; background: transparent;"
         )
         for cell in self._metric_cells:
@@ -971,7 +975,7 @@ class CompressorView(QWidget):
             )
         for v_lbl in self._metric_val_labels:
             v_lbl.setStyleSheet(
-                f'font-family: "{disp}", sans-serif; font-size: 15px; font-weight: 700; '
+                f'font-family: "{disp}", sans-serif; font-size: 16px; font-weight: 700; '
                 f"color: {t['text_primary']}; background: transparent;"
             )
         if self._last_estimate is None:

@@ -1,9 +1,15 @@
 """
-Nyanko-Sama Editorial Theme & Color Palette System for MMD Audio Downloader.
-Inspired by https://frosty-sky-53a4.nekoeagame.workers.dev/:
-- Light Mode: Warm Washi Paper (#F5F1EC), Deep Charcoal Ink (#262524), Rose Crimson (#AF485B), Sakura Pink (#EAD4D8), Warm Stone Hairlines (#D4CDC5).
-- Dark Mode: Deep Studio Obsidian (#181716), Warm Charcoal Surfaces (#232120), Ivory Paper Ink (#F5F1EC), Blush Rose Highlights (#E1A8B4).
-- Typography: Barlow Condensed (Display/Eyebrows/Labels) + Noto Sans TC (Traditional Chinese Body).
+Material 3 Expressive theme system for MMD Audio Downloader.
+
+- Colors: full M3 color-role scheme generated from the user's accent (seed) color
+  (see ui/m3/color.py).  `ThemeManager.tokens()` returns the M3 roles (primary, onPrimary,
+  surfaceContainer*, outline, ...) *and* the legacy semantic keys (bg_card, text_primary,
+  accent, ...) that existing views use, now mapped onto M3 roles.
+- Shape / type / state / motion tokens live in ui/m3/tokens.py and ui/m3/spring.py.
+- Typography: M3 type scale, Segoe UI Variable / Segoe UI for Latin, Microsoft JhengHei UI
+  as the Traditional-Chinese fallback.
+- Density: Qt itself scales every logical pixel (QT_SCALE_FACTOR, set in core/dpi_utils.py
+  before QApplication exists), so all values in QSS / layouts are dp.
 Supports Dark, Light, and Windows System theme detection plus customizable accent colors.
 """
 
@@ -15,7 +21,11 @@ from PySide6.QtGui import QColor, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QWidget
 
 from core.config import ConfigManager
+from core.dpi_utils import resolve_ui_scale
 from core.utils import get_app_dir
+from ui.m3.color import blend as _m3_blend
+from ui.m3.color import build_scheme, with_alpha
+from ui.m3.tokens import TYPE_SCALE, TYPE_SCALE_EMPHASIZED
 
 
 PRESET_ACCENTS: Dict[str, str] = {
@@ -27,8 +37,9 @@ PRESET_ACCENTS: Dict[str, str] = {
 }
 
 _FONTS_LOADED = False
-_DISPLAY_FONT = "Bahnschrift SemiBold Condensed"
-_BODY_FONT = "Microsoft JhengHei UI"
+_DISPLAY_FONT = "Segoe UI"
+_BODY_FONT = "Segoe UI"
+_CJK_FONT = "Microsoft JhengHei UI"
 
 
 def _resolve_asset_dir() -> Path:
@@ -45,8 +56,8 @@ def _resolve_asset_dir() -> Path:
 
 
 def ensure_fonts_loaded() -> Tuple[str, str]:
-    """Load bundled Barlow Condensed display fonts and detect best Traditional Chinese body font."""
-    global _FONTS_LOADED, _DISPLAY_FONT, _BODY_FONT
+    """Resolve the M3 font stack: Segoe UI Variable (Latin) + JhengHei UI (Traditional Chinese)."""
+    global _FONTS_LOADED, _DISPLAY_FONT, _BODY_FONT, _CJK_FONT
     if _FONTS_LOADED:
         return _DISPLAY_FONT, _BODY_FONT
 
@@ -54,33 +65,28 @@ def ensure_fonts_loaded() -> Tuple[str, str]:
     if app is None:
         return _DISPLAY_FONT, _BODY_FONT
 
-    fonts_dir = _resolve_asset_dir() / "fonts"
-    loaded_barlow = False
-    if fonts_dir.exists():
-        for ttf in sorted(fonts_dir.glob("BarlowCondensed-*.ttf")):
-            fid = QFontDatabase.addApplicationFont(str(ttf))
-            if fid >= 0:
-                loaded_barlow = True
-
     families = set(QFontDatabase.families())
-    if loaded_barlow or "Barlow Condensed" in families:
-        _DISPLAY_FONT = "Barlow Condensed"
-    elif "Bahnschrift SemiBold Condensed" in families:
-        _DISPLAY_FONT = "Bahnschrift SemiBold Condensed"
-    elif "Arial Narrow" in families:
-        _DISPLAY_FONT = "Arial Narrow"
-    else:
-        _DISPLAY_FONT = "Segoe UI"
+    if not families:  # e.g. offscreen platform without a font database
+        _FONTS_LOADED = True
+        return _DISPLAY_FONT, _BODY_FONT
 
-    if "Microsoft JhengHei UI" in families:
-        _BODY_FONT = "Microsoft JhengHei UI"
-    elif "Noto Sans TC" in families:
-        _BODY_FONT = "Noto Sans TC"
-    else:
-        _BODY_FONT = "Segoe UI"
+    def first(*names, default):
+        for n in names:
+            if n in families:
+                return n
+        return default
 
+    _DISPLAY_FONT = first("Segoe UI Variable Display", "Segoe UI", "Noto Sans TC", default="Segoe UI")
+    _BODY_FONT = first("Segoe UI Variable Text", "Segoe UI", "Noto Sans TC", default="Segoe UI")
+    _CJK_FONT = first("Microsoft JhengHei UI", "Noto Sans TC", "Microsoft JhengHei", default="Microsoft JhengHei UI")
     _FONTS_LOADED = True
     return _DISPLAY_FONT, _BODY_FONT
+
+
+def get_font_stack() -> str:
+    """CSS font-family list: Latin face first, CJK fallback, generic last."""
+    d, b = ensure_fonts_loaded()
+    return f'"{b}", "{_CJK_FONT}", "Microsoft JhengHei UI", "Noto Sans TC", "Segoe UI", sans-serif'
 
 
 def get_display_font_family() -> str:
@@ -154,6 +160,13 @@ def get_contrast_text_color(hex_str: str) -> str:
     return "#181716" if luminance > 0.58 else "#F5F1EC"
 
 
+
+
+def _ts(name: str, emphasized: bool = False) -> str:
+    st = (TYPE_SCALE_EMPHASIZED if emphasized else TYPE_SCALE)[name]
+    return f"font-size: {st.size:g}px; font-weight: {st.weight};"
+
+
 class ThemeManager(QObject):
     """Centralized theme and accent color state manager with hot reload signals."""
 
@@ -176,6 +189,9 @@ class ThemeManager(QObject):
 
         self._theme_mode = getattr(cfg, "theme_mode", "light") or "light"
         self._accent_color = (getattr(cfg, "accent_color", "#AF485B") or "#AF485B").upper()
+        self._ui_scale_pref = getattr(cfg, "ui_scale", "auto") or "auto"
+        self._ui_scale = resolve_ui_scale(self._ui_scale_pref)
+        self._token_cache: Dict[Tuple[bool, str], Dict[str, str]] = {}
         self._initialized = True
 
     @property
@@ -186,107 +202,88 @@ class ThemeManager(QObject):
     def accent_color(self) -> str:
         return self._accent_color
 
+    @property
+    def ui_scale_pref(self) -> str:
+        return self._ui_scale_pref
+
+    @property
+    def ui_scale(self) -> float:
+        """Density factor chosen by the user / auto detection.  It is applied by Qt itself
+        (QT_SCALE_FACTOR, set before QApplication starts), so layout code uses plain dp."""
+        return self._ui_scale
+
+    def set_ui_scale(self, scale_pref: str):
+        """Persist the density preference.  Qt's global scale factor can only change at
+        process start, so the new value takes effect after restarting the app."""
+        pref = (scale_pref or "auto").strip().lower()
+        self._ui_scale_pref = pref
+        self._ui_scale = resolve_ui_scale(pref)
+
+        cfg = self.config_mgr.get()
+        cfg.ui_scale = pref
+        self.config_mgr.save(cfg)
+
+        self.apply_theme()
+
     def is_dark(self) -> bool:
         if self._theme_mode == "system":
             return get_windows_system_theme() == "dark"
         return self._theme_mode == "dark"
 
     def tokens(self) -> Dict[str, str]:
-        """Return semantic color tokens for the active theme & accent."""
+        """Return M3 color roles + legacy semantic keys for the active theme & accent."""
         dark = self.is_dark()
         accent = self._accent_color.upper()
-        r, g, b = hex_to_rgb(accent)
-        is_default_rose = (accent == "#AF485B")
+        key = (dark, accent)
+        cached = self._token_cache.get(key)
+        if cached is not None:
+            return cached
 
-        if dark:
-            # Matches the website's .movies dark section (#262524 / #181716 / #e1a8b4)
-            accent_highlight = "#E1A8B4" if is_default_rose else blend_colors(accent, "#F5F1EC", 0.35)
-            accent_soft = "#362227" if is_default_rose else blend_colors("#232120", accent, 0.20)
-            accent_hover = "#C4596D" if is_default_rose else adjust_color(accent, 1.15)
-            accent_pressed = "#943A4B" if is_default_rose else adjust_color(accent, 0.85)
-            return {
-                "mode": "dark",
-                "bg_main": "#181716",
-                "bg_header": "#1D1B1A",
-                "bg_sidebar": "#1E1C1B",
-                "bg_sidebar_hover": "#2B2826",
-                "bg_card": "#232120",
-                "bg_card_alt": "#2C2927",
-                "bg_hover": "#35312F",
-                "bg_input": "#161514",
-                "text_primary": "#F5F1EC",
-                "text_secondary": "#C4BCB4",
-                "text_muted": "#8E867F",
-                "border": "#3A3633",
-                "border_strong": "#4E4844",
-                "border_light": "#2C2927",
-                "accent": accent,
-                "accent_title": accent_highlight,
-                "accent_soft": accent_soft,
-                "accent_border": f"rgba({r}, {g}, {b}, 0.55)",
-                "accent_alpha_15": f"rgba({r}, {g}, {b}, 0.18)",
-                "accent_alpha_25": f"rgba({r}, {g}, {b}, 0.28)",
-                "accent_hover": accent_hover,
-                "accent_pressed": accent_pressed,
-                "accent_text": get_contrast_text_color(accent),
-                "cta_bg": accent,
-                "cta_hover": accent_hover,
-                "cta_pressed": accent_pressed,
-                "cta_text": get_contrast_text_color(accent),
-                "success": "#52C788",
-                "success_soft": "rgba(82, 199, 136, 0.14)",
-                "warning": "#E8A849",
-                "warning_soft": "rgba(232, 168, 73, 0.15)",
-                "danger": "#F06A78",
-                "danger_soft": "rgba(240, 106, 120, 0.15)",
-            }
-        else:
-            # Matches the website's Warm Washi Editorial Light Theme
-            accent_soft = "#EAD4D8" if is_default_rose else blend_colors("#F5F1EC", accent, 0.14)
-            accent_title = accent if is_default_rose else adjust_color(accent, 0.80)
-            accent_hover = "#963A4B" if is_default_rose else adjust_color(accent, 0.88)
-            accent_pressed = "#7F303F" if is_default_rose else adjust_color(accent, 0.78)
-            # Website .button.dark: deep ink #262524 flipping to rose #AF485B on hover!
-            cta_bg = "#262524" if is_default_rose else accent
-            cta_hover = "#AF485B" if is_default_rose else adjust_color(accent, 0.88)
-            cta_pressed = "#943A4B" if is_default_rose else adjust_color(accent, 0.78)
-            cta_text = "#F5F1EC" if is_default_rose else get_contrast_text_color(accent)
-            return {
-                "mode": "light",
-                "bg_main": "#F5F1EC",
-                "bg_header": "#F5F1EC",
-                "bg_sidebar": "#EAE5DE",
-                "bg_sidebar_hover": "#E2DBD2",
-                "bg_card": "#FAF8F5",
-                "bg_card_alt": "#EFEAE3",
-                "bg_hover": "#EADFD9",
-                "bg_input": "#FFFFFF",
-                "text_primary": "#262524",
-                "text_secondary": "#655F59",
-                "text_muted": "#8C857D",
-                "border": "#D4CDC5",
-                "border_strong": "#C6BDB2",
-                "border_light": "#E6E0D8",
-                "accent": accent,
-                "accent_title": accent_title,
-                "accent_soft": accent_soft,
-                "accent_border": f"rgba({r}, {g}, {b}, 0.50)",
-                "accent_alpha_15": f"rgba({r}, {g}, {b}, 0.13)",
-                "accent_alpha_25": f"rgba({r}, {g}, {b}, 0.22)",
-                "accent_hover": accent_hover,
-                "accent_pressed": accent_pressed,
-                "accent_text": get_contrast_text_color(accent),
-                "cta_bg": cta_bg,
-                "cta_hover": cta_hover,
-                "cta_pressed": cta_pressed,
-                "cta_text": cta_text,
-                "success": "#2D7A54",
-                "success_soft": "rgba(45, 122, 84, 0.12)",
-                "warning": "#B56A00",
-                "warning_soft": "rgba(181, 106, 0, 0.12)",
-                "danger": "#B93848",
-                "danger_soft": "rgba(185, 56, 72, 0.11)",
-            }
+        m = build_scheme(accent, dark)
+        pr, pg, pb = hex_to_rgb(m["primary"])
+        surface = m["surface"]
+        t: Dict[str, str] = dict(m)
+        t.update({
+            "mode": "dark" if dark else "light",
+            # surfaces
+            "bg_main": surface,
+            "bg_header": surface,
+            "bg_sidebar": surface,
+            "bg_sidebar_hover": m["surfaceContainerHighest"],
+            "bg_card": m["surfaceContainer"],
+            "bg_card_alt": m["surfaceContainerHigh"],
+            "bg_hover": m["surfaceContainerHighest"],
+            "bg_input": m["surfaceContainerLowest"],
+            # content
+            "text_primary": m["onSurface"],
+            "text_secondary": m["onSurfaceVariant"],
+            "text_muted": _m3_blend(m["onSurfaceVariant"], surface, 0.28),
+            # outlines
+            "border": m["outlineVariant"],
+            "border_strong": m["outline"],
+            "border_light": _m3_blend(m["outlineVariant"], surface, 0.5),
+            # accent = primary role
+            "accent": m["primary"],
+            "accent_title": m["primary"],
+            "accent_soft": m["primaryContainer"],
+            "accent_border": f"rgba({pr}, {pg}, {pb}, 0.55)",
+            "accent_alpha_15": f"rgba({pr}, {pg}, {pb}, 0.14)",
+            "accent_alpha_25": f"rgba({pr}, {pg}, {pb}, 0.24)",
+            "accent_hover": _m3_blend(m["primary"], m["onPrimary"], 0.08),
+            "accent_pressed": _m3_blend(m["primary"], m["onPrimary"], 0.12),
+            "accent_text": m["onPrimary"],
+            "cta_bg": m["primary"],
+            "cta_hover": _m3_blend(m["primary"], m["onPrimary"], 0.08),
+            "cta_pressed": _m3_blend(m["primary"], m["onPrimary"], 0.12),
+            "cta_text": m["onPrimary"],
+            # status
+            "success_soft": with_alpha(m["success"], 0.16),
+            "warning_soft": with_alpha(m["warning"], 0.16),
+            "danger": m["error"],
+            "danger_soft": m["errorContainer"],
+        })
+        self._token_cache[key] = t
+        return t
 
     def set_theme_mode(self, mode: str):
         if mode not in ("dark", "light", "system"):
@@ -319,22 +316,21 @@ class ThemeManager(QObject):
         ensure_fonts_loaded()
         qss = self.generate_stylesheet()
         t = self.tokens()
-        r, g, b = hex_to_rgb(self._accent_color)
 
         app = QApplication.instance()
         if app:
             palette = QPalette()
-            palette.setColor(QPalette.ColorRole.Window, QColor(t["bg_main"]))
-            palette.setColor(QPalette.ColorRole.WindowText, QColor(t["text_primary"]))
-            palette.setColor(QPalette.ColorRole.Base, QColor(t["bg_input"]))
-            palette.setColor(QPalette.ColorRole.AlternateBase, QColor(t["bg_card_alt"]))
-            palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(t["bg_card"]))
-            palette.setColor(QPalette.ColorRole.ToolTipText, QColor(t["text_primary"]))
-            palette.setColor(QPalette.ColorRole.Text, QColor(t["text_primary"]))
-            palette.setColor(QPalette.ColorRole.Button, QColor(t["bg_card_alt"]))
-            palette.setColor(QPalette.ColorRole.ButtonText, QColor(t["text_primary"]))
-            palette.setColor(QPalette.ColorRole.Highlight, QColor(r, g, b))
-            palette.setColor(QPalette.ColorRole.HighlightedText, QColor(t["accent_text"]))
+            palette.setColor(QPalette.ColorRole.Window, QColor(t["surface"]))
+            palette.setColor(QPalette.ColorRole.WindowText, QColor(t["onSurface"]))
+            palette.setColor(QPalette.ColorRole.Base, QColor(t["surfaceContainerLowest"]))
+            palette.setColor(QPalette.ColorRole.AlternateBase, QColor(t["surfaceContainerLow"]))
+            palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(t["inverseSurface"]))
+            palette.setColor(QPalette.ColorRole.ToolTipText, QColor(t["inverseOnSurface"]))
+            palette.setColor(QPalette.ColorRole.Text, QColor(t["onSurface"]))
+            palette.setColor(QPalette.ColorRole.Button, QColor(t["surfaceContainerHigh"]))
+            palette.setColor(QPalette.ColorRole.ButtonText, QColor(t["onSurface"]))
+            palette.setColor(QPalette.ColorRole.Highlight, QColor(t["primary"]))
+            palette.setColor(QPalette.ColorRole.HighlightedText, QColor(t["onPrimary"]))
             palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(t["text_muted"]))
             app.setPalette(palette)
             # Apply QSS directly to top-level windows (avoids Qt's O(N) double-cascade penalty
@@ -357,141 +353,74 @@ class ThemeManager(QObject):
     def generate_stylesheet(self) -> str:
         dark = self.is_dark()
         t = self.tokens()
-        body_font = get_body_font_family()
+        font_stack = get_font_stack()
 
         icons_dir = _resolve_asset_dir() / "icons"
         chev_down = (icons_dir / ("chevron_down_dark.svg" if dark else "chevron_down_light.svg")).as_posix()
         chev_up = (icons_dir / ("chevron_up_dark.svg" if dark else "chevron_up_light.svg")).as_posix()
-        check_svg = (icons_dir / ("check_dark.svg" if t["accent_text"] == "#181716" else "check_white.svg")).as_posix()
+        check_svg = (icons_dir / ("check_dark.svg" if dark else "check_white.svg")).as_posix()
 
         return f"""
-        /* Global Reset - Base Theme: {'#141519' if dark else '#F5F6F9'} | Accent: {t['accent']} */
+        /* Material 3 Expressive | seed {self._accent_color} | {'dark' if dark else 'light'} */
         QWidget {{
-            font-family: "{body_font}", "Microsoft JhengHei UI", "Microsoft YaHei UI", "Yu Gothic UI", "Segoe UI", sans-serif;
-            font-size: 13px;
-            color: {t['text_primary']};
+            font-family: {font_stack};
+            {_ts('bodyMedium')}
+            color: {t['onSurface']};
         }}
 
         QMainWindow, QDialog, #central_widget, QStackedWidget {{
-            background-color: {t['bg_main']};
-            color: {t['text_primary']};
+            background-color: {t['surface']};
+            color: {t['onSurface']};
         }}
 
         QLabel {{
             background-color: transparent;
-            color: {t['text_primary']};
+            color: {t['onSurface']};
         }}
-
         QLabel[class="muted"] {{
-            color: {t['text_secondary']};
+            {_ts('bodyMedium')}
+            color: {t['onSurfaceVariant']};
             background-color: transparent;
         }}
-
         QLabel[class="section_title"] {{
-            font-size: 14px;
-            font-weight: bold;
-            color: {t['text_primary']};
+            {_ts('titleMedium', True)}
+            color: {t['onSurface']};
             background-color: transparent;
         }}
-
         QLabel[class="field_label"] {{
-            font-size: 13px;
-            font-weight: 500;
-            color: {t['text_secondary']};
+            {_ts('labelLarge')}
+            color: {t['onSurfaceVariant']};
             background-color: transparent;
         }}
 
-        /* Tooltips */
         QToolTip {{
-            background-color: {t['bg_card']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border_strong']};
+            background-color: {t['inverseSurface']};
+            color: {t['inverseOnSurface']};
+            border: none;
             border-radius: 4px;
-            padding: 6px 10px;
-            font-size: 12px;
+            padding: 6px 12px;
+            {_ts('bodySmall')}
         }}
 
-        /* Top Header Bar */
+        /* Top app bar */
         #top_header {{
-            background-color: {t['bg_header']};
-            border-bottom: 1px solid {t['border']};
-            min-height: 54px;
+            background-color: {t['surface']};
+            border: none;
+            min-height: 64px;
         }}
 
-        /* Sidebar Container */
+        /* Navigation rail / expanded rail */
         #sidebar {{
-            background-color: {t['bg_sidebar']};
-            border-right: 1px solid {t['border']};
+            background-color: {t['surface']};
+            border: none;
         }}
-
-        /* Sidebar Navigation Buttons */
         QPushButton[class="nav_button"] {{
-            text-align: left;
-            padding: 9px 14px;
-            font-weight: 500;
-            font-size: 13.5px;
-            color: {t['text_secondary']};
             background-color: transparent;
             border: none;
-            border-left: 3px solid transparent;
-            border-radius: 5px;
-            min-height: 24px;
-        }}
-        QPushButton[class="nav_button"]:hover {{
-            background-color: {t['bg_sidebar_hover']};
-            color: {t['text_primary']};
-        }}
-        QPushButton[class="nav_button"]:checked {{
-            background-color: {t['accent_soft']};
-            color: {t['accent_title']};
-            font-weight: 700;
-            border-left: 3px solid {t['accent']};
-        }}
-        QPushButton[class="nav_button"][collapsed="true"] {{
-            text-align: center;
-            padding: 9px 0px;
+            color: {t['onSurfaceVariant']};
         }}
 
-        /* Header / Utility Ghost Buttons */
-        QPushButton[class="header_btn"] {{
-            background-color: {t['bg_card']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border']};
-            border-radius: 5px;
-            padding: 5px 12px;
-            font-size: 12.5px;
-            font-weight: 500;
-            min-height: 22px;
-        }}
-        QPushButton[class="header_btn"]:hover {{
-            background-color: {t['bg_hover']};
-            border-color: {t['accent']};
-            color: {t['accent_title']};
-        }}
-
-        /* Sidebar Collapse Button */
-        QPushButton[class="sidebar_toggle"] {{
-            background-color: transparent;
-            color: {t['text_secondary']};
-            border: 1px solid {t['border']};
-            border-radius: 5px;
-            padding: 6px 10px;
-            font-size: 12.5px;
-            font-weight: 500;
-            text-align: left;
-            min-height: 22px;
-        }}
-        QPushButton[class="sidebar_toggle"]:hover {{
-            background-color: {t['bg_sidebar_hover']};
-            color: {t['text_primary']};
-            border-color: {t['border_strong']};
-        }}
-        QPushButton[class="sidebar_toggle"][collapsed="true"] {{
-            text-align: center;
-            padding: 6px 0px;
-        }}
-
-        /* Scroll Area */
+        /* Scroll */
         QScrollArea {{
             border: none;
             background-color: transparent;
@@ -505,479 +434,397 @@ class ThemeManager(QObject):
         QScrollBar:vertical {{
             border: none;
             background: transparent;
-            width: 7px;
-            margin: 2px 1px;
+            width: 10px;
+            margin: 4px 2px;
         }}
         QScrollBar::handle:vertical {{
-            background: {t['border_strong']};
-            min-height: 32px;
+            background: {t['outline']};
+            min-height: 40px;
             border-radius: 3px;
         }}
         QScrollBar::handle:vertical:hover {{
-            background: {t['accent']};
+            background: {t['onSurfaceVariant']};
         }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-            border: none;
-            background: none;
-            height: 0px;
+            border: none; background: none; height: 0px;
         }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
         QScrollBar:horizontal {{
             border: none;
             background: transparent;
-            height: 7px;
-            margin: 1px 2px;
+            height: 10px;
+            margin: 2px 4px;
         }}
         QScrollBar::handle:horizontal {{
-            background: {t['border_strong']};
-            min-width: 32px;
+            background: {t['outline']};
+            min-width: 40px;
             border-radius: 3px;
         }}
         QScrollBar::handle:horizontal:hover {{
-            background: {t['accent']};
+            background: {t['onSurfaceVariant']};
         }}
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
-            border: none;
-            background: none;
-            width: 0px;
+            border: none; background: none; width: 0px;
         }}
+        QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
 
-        /* Card Containers - Padding controlled strictly by inner layouts */
+        /* Cards: tonal surface-container layering (no outline, no shadow) */
         QFrame[class="card"] {{
-            background-color: {t['bg_card']};
-            border: 1px solid {t['border']};
-            border-radius: 6px;
-        }}
-
-        QFrame[class="hero_card"] {{
-            background-color: {t['bg_card']};
-            border: 1px solid {t['accent_border']};
-            border-radius: 6px;
-        }}
-
-        /* Standard Buttons */
-        QPushButton {{
-            background-color: {t['bg_card_alt']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border']};
-            border-radius: 5px;
-            padding: 6px 14px;
-            font-weight: 500;
-            font-size: 13px;
-            min-height: 22px;
-        }}
-        QPushButton:hover {{
-            background-color: {t['bg_hover']};
-            border-color: {t['accent']};
-            color: {t['text_primary']};
-        }}
-        QPushButton:pressed {{
-            background-color: {t['border']};
-        }}
-        QPushButton[class="toggle_btn"]:checked {{
-            background-color: {t['accent_soft']};
-            color: {t['accent_title']};
-            border: 1.5px solid {t['accent']};
-            font-weight: 600;
-        }}
-        QPushButton:disabled {{
-            background-color: {t['border_light']};
-            color: {t['text_muted']};
-            border-color: {t['border_light']};
-        }}
-
-        /* Primary Editorial CTA Button */
-        QPushButton[class="primary"] {{
-            background-color: {t['cta_bg']};
-            color: {t['cta_text']};
-            border: 1px solid {t['cta_bg']};
-            font-weight: 700;
-            padding: 8px 20px;
-            border-radius: 5px;
-            min-height: 24px;
-        }}
-        QPushButton[class="primary"]:hover {{
-            background-color: {t['cta_hover']};
-            border-color: {t['cta_hover']};
-            color: #F5F1EC;
-        }}
-        QPushButton[class="primary"]:pressed {{
-            background-color: {t['cta_pressed']};
-            border-color: {t['cta_pressed']};
-        }}
-        QPushButton[class="primary"]:disabled {{
-            background-color: {t['border']};
-            border-color: {t['border']};
-            color: {t['text_muted']};
-        }}
-
-        /* Accent Action Button */
-        QPushButton[class="accent"] {{
-            background-color: {t['accent']};
-            color: {t['accent_text']};
-            border: 1px solid {t['accent']};
-            font-weight: 600;
-            padding: 6px 16px;
-            border-radius: 5px;
-            min-height: 22px;
-        }}
-        QPushButton[class="accent"]:hover {{
-            background-color: {t['accent_hover']};
-            border-color: {t['accent_hover']};
-        }}
-        QPushButton[class="accent"]:disabled {{
-            background-color: {t['border']};
-            border-color: {t['border']};
-            color: {t['text_muted']};
-        }}
-
-        /* Danger Button */
-        QPushButton[class="danger"] {{
-            background-color: transparent;
-            color: {t['danger']};
-            border: 1px solid {t['danger']};
-            border-radius: 5px;
-            padding: 5px 12px;
-            font-weight: 500;
-        }}
-        QPushButton[class="danger"]:hover {{
-            background-color: {t['danger']};
-            color: #F5F1EC;
-        }}
-
-        /* Filter Pill Buttons */
-        QPushButton[class="filter_tab"] {{
-            background-color: {t['bg_card']};
-            color: {t['text_secondary']};
-            border: 1px solid {t['border']};
+            background-color: {t['surfaceContainer']};
+            border: none;
             border-radius: 16px;
-            padding: 5px 16px;
-            font-size: 12.5px;
-            font-weight: 500;
         }}
-        QPushButton[class="filter_tab"]:hover {{
-            background-color: {t['bg_hover']};
-            color: {t['text_primary']};
-            border-color: {t['border_strong']};
+        QFrame[class="hero_card"] {{
+            background-color: {t['secondaryContainer']};
+            border: none;
+            border-radius: 20px;
         }}
-        QPushButton[class="filter_tab"]:checked {{
-            background-color: {t['accent']};
-            color: {t['accent_text']};
-            border: 1px solid {t['accent']};
-            font-weight: 700;
+        QFrame[class="inspector_pane"] {{
+            background-color: {t['surfaceContainerLow']};
+            border: none;
+            border-radius: 16px;
         }}
 
-        /* Inputs */
+        /* Buttons are painted by ui.m3.widgets.M3Button; QSS only neutralises the native look. */
+        QPushButton {{
+            background-color: transparent;
+            border: none;
+            color: {t['onSurface']};
+            padding: 0px;
+        }}
+
+        /* Outlined text fields */
         QLineEdit, QTextEdit, QPlainTextEdit {{
-            background-color: {t['bg_input']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border']};
-            border-radius: 5px;
-            padding: 6px 12px;
-            selection-background-color: {t['accent']};
-            selection-color: {t['accent_text']};
-            min-height: 20px;
-            font-size: 13px;
+            background-color: transparent;
+            color: {t['onSurface']};
+            border: 1px solid {t['outline']};
+            border-radius: 8px;
+            padding: 0px 16px;
+            selection-background-color: {t['primaryContainer']};
+            selection-color: {t['onPrimaryContainer']};
+            min-height: 24px;
+            {_ts('bodyLarge')}
+        }}
+        QTextEdit, QPlainTextEdit {{
+            padding: 12px 16px;
+        }}
+        QLineEdit:hover, QTextEdit:hover, QPlainTextEdit:hover {{
+            border-color: {t['onSurface']};
         }}
         QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus {{
-            border: 1.5px solid {t['accent']};
+            border: 2px solid {t['primary']};
+            padding: 0px 15px;
+        }}
+        QTextEdit:focus, QPlainTextEdit:focus {{
+            padding: 11px 15px;
         }}
         QLineEdit:read-only {{
-            background-color: {t['bg_card_alt']};
-            color: {t['text_secondary']};
+            background-color: {t['surfaceContainerHigh']};
+            border-color: transparent;
+            color: {t['onSurfaceVariant']};
+        }}
+        QLineEdit:disabled {{
+            color: {with_alpha(t['onSurface'], 0.38)};
+            border-color: {with_alpha(t['onSurface'], 0.12)};
         }}
 
-        /* ComboBox */
+        /* Dropdown (outlined select) */
         QComboBox {{
-            background-color: {t['bg_input']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border']};
-            border-radius: 5px;
-            padding: 5px 6px 5px 10px;
-            min-width: 110px;
-            min-height: 22px;
-            font-size: 13px;
+            background-color: transparent;
+            color: {t['onSurface']};
+            border: 1px solid {t['outline']};
+            border-radius: 8px;
+            padding: 0px 4px 0px 12px;
+            min-height: 24px;
+            {_ts('bodyLarge')}
         }}
-        QComboBox:hover {{
-            border-color: {t['accent']};
-        }}
-        QComboBox:focus {{
-            border: 1.5px solid {t['accent']};
+        QComboBox:hover {{ border-color: {t['onSurface']}; }}
+        QComboBox:focus, QComboBox:on {{
+            border: 2px solid {t['primary']};
+            padding: 0px 3px 0px 11px;
         }}
         QComboBox:disabled {{
-            background-color: {t['border_light']};
-            color: {t['text_muted']};
-            border-color: {t['border_light']};
+            color: {with_alpha(t['onSurface'], 0.38)};
+            border-color: {with_alpha(t['onSurface'], 0.12)};
         }}
         QComboBox::drop-down {{
             subcontrol-origin: border;
-            subcontrol-position: top right;
-            width: 26px;
-            border-left: 1px solid {t['border_light']};
-            border-top-right-radius: 5px;
-            border-bottom-right-radius: 5px;
+            subcontrol-position: center right;
+            width: 28px;
+            border: none;
             background-color: transparent;
         }}
         QComboBox::down-arrow {{
             image: url("{chev_down}");
-            width: 12px;
-            height: 12px;
+            width: 14px;
+            height: 14px;
         }}
         QComboBox QAbstractItemView {{
-            background-color: {t['bg_card']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border_strong']};
-            border-radius: 5px;
-            selection-background-color: {t['accent_soft']};
-            selection-color: {t['accent_title']};
-            padding: 4px;
+            background-color: {t['surfaceContainer']};
+            color: {t['onSurface']};
+            border: none;
+            border-radius: 12px;
+            selection-background-color: {t['secondaryContainer']};
+            selection-color: {t['onSecondaryContainer']};
+            padding: 8px 4px;
             outline: none;
         }}
         QComboBox QAbstractItemView::item {{
-            min-height: 28px;
-            padding: 4px 10px;
-            border-radius: 3px;
+            min-height: 40px;
+            padding: 0px 12px;
+            border-radius: 8px;
+        }}
+        QComboBox QAbstractItemView::item:hover {{
+            background-color: {with_alpha(t['onSurface'], 0.08)};
         }}
 
-        /* SpinBox */
+        /* Spin box = outlined field with trailing steppers */
         QSpinBox, QDoubleSpinBox {{
-            background-color: {t['bg_input']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border']};
-            border-radius: 5px;
-            padding: 5px 28px 5px 10px;
-            min-height: 22px;
-            font-size: 13px;
+            background-color: transparent;
+            color: {t['onSurface']};
+            border: 1px solid {t['outline']};
+            border-radius: 8px;
+            padding: 0px 36px 0px 16px;
+            min-height: 24px;
+            {_ts('bodyLarge')}
         }}
-        QSpinBox:hover, QDoubleSpinBox:hover {{
-            border-color: {t['accent']};
-        }}
+        QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: {t['onSurface']}; }}
         QSpinBox:focus, QDoubleSpinBox:focus {{
-            border: 1.5px solid {t['accent']};
+            border: 2px solid {t['primary']};
+            padding: 0px 35px 0px 15px;
         }}
         QSpinBox::up-button, QDoubleSpinBox::up-button {{
             subcontrol-origin: border;
             subcontrol-position: top right;
-            width: 24px;
-            border-left: 1px solid {t['border_light']};
-            border-bottom: 1px solid {t['border_light']};
-            border-top-right-radius: 4px;
-            background-color: {t['bg_card_alt']};
+            width: 28px;
+            border: none;
+            border-top-right-radius: 7px;
+            background-color: transparent;
         }}
         QSpinBox::down-button, QDoubleSpinBox::down-button {{
             subcontrol-origin: border;
             subcontrol-position: bottom right;
-            width: 24px;
-            border-left: 1px solid {t['border_light']};
-            border-bottom-right-radius: 4px;
-            background-color: {t['bg_card_alt']};
+            width: 28px;
+            border: none;
+            border-bottom-right-radius: 7px;
+            background-color: transparent;
         }}
         QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
         QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
-            background-color: {t['bg_hover']};
+            background-color: {with_alpha(t['onSurface'], 0.08)};
         }}
         QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
             image: url("{chev_up}");
-            width: 10px;
-            height: 10px;
+            width: 10px; height: 10px;
         }}
         QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
             image: url("{chev_down}");
-            width: 10px;
-            height: 10px;
+            width: 10px; height: 10px;
         }}
 
-        /* CheckBox */
+        /* Checkbox (18dp, 2dp radius, 2dp outline) */
         QCheckBox {{
-            spacing: 8px;
-            color: {t['text_primary']};
+            spacing: 12px;
+            color: {t['onSurface']};
             background-color: transparent;
-            font-size: 13px;
+            {_ts('bodyLarge')}
+            min-height: 32px;
         }}
         QCheckBox::indicator {{
-            width: 17px;
-            height: 17px;
-            border-radius: 4px;
-            border: 1.5px solid {t['border_strong']};
-            background-color: {t['bg_input']};
+            width: 18px;
+            height: 18px;
+            border-radius: 2px;
+            border: 2px solid {t['onSurfaceVariant']};
+            background-color: transparent;
         }}
         QCheckBox::indicator:hover {{
-            border-color: {t['accent']};
+            border-color: {t['onSurface']};
+            background-color: {with_alpha(t['onSurface'], 0.08)};
         }}
         QCheckBox::indicator:checked {{
-            background-color: {t['accent']};
-            border-color: {t['accent']};
+            background-color: {t['primary']};
+            border-color: {t['primary']};
             image: url("{check_svg}");
         }}
+        QCheckBox::indicator:checked:hover {{
+            background-color: {t['accent_hover']};
+            border-color: {t['accent_hover']};
+        }}
 
-        /* RadioButton */
+        /* Radio */
         QRadioButton {{
-            spacing: 8px;
-            color: {t['text_primary']};
+            spacing: 12px;
+            color: {t['onSurface']};
             background-color: transparent;
+            {_ts('bodyLarge')}
+            min-height: 32px;
         }}
         QRadioButton::indicator {{
             width: 16px;
             height: 16px;
-            border-radius: 8px;
-            border: 1.5px solid {t['border_strong']};
-            background-color: {t['bg_input']};
+            border-radius: 10px;
+            border: 2px solid {t['onSurfaceVariant']};
+            background-color: transparent;
         }}
         QRadioButton::indicator:checked {{
-            background-color: {t['accent']};
-            border-color: {t['accent']};
+            border-color: {t['primary']};
+            background-color: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+                stop:0 {t['primary']}, stop:0.5 {t['primary']}, stop:0.56 transparent, stop:1 transparent);
         }}
 
-        /* ProgressBar */
+        /* Progress (fallback; widgets use ui.m3.widgets.M3ProgressBar) */
         QProgressBar {{
-            background-color: {t['bg_card_alt']};
-            border: 1px solid {t['border_light']};
-            border-radius: 3px;
+            background-color: {t['secondaryContainer']};
+            border: none;
+            border-radius: 4px;
             text-align: center;
-            height: 6px;
+            min-height: 8px;
+            max-height: 8px;
             color: transparent;
         }}
         QProgressBar::chunk {{
-            background-color: {t['accent']};
-            border-radius: 2px;
+            background-color: {t['primary']};
+            border-radius: 4px;
         }}
 
-        /* Sliders */
+        /* Slider (M3E: thick rounded track, tall bar handle) */
         QSlider::groove:horizontal {{
             border: none;
-            height: 4px;
-            background: {t['border']};
-            border-radius: 2px;
+            height: 16px;
+            background: {t['secondaryContainer']};
+            border-radius: 8px;
         }}
         QSlider::sub-page:horizontal {{
-            background: {t['accent']};
-            border-radius: 2px;
+            background: {t['primary']};
+            border-radius: 8px;
         }}
         QSlider::handle:horizontal {{
-            background: {t['accent']};
-            border: 2px solid {t['bg_card']};
-            width: 14px;
-            margin-top: -5px;
-            margin-bottom: -5px;
-            border-radius: 7px;
+            background: {t['primary']};
+            width: 4px;
+            margin: -14px 6px;
+            border-radius: 2px;
         }}
         QSlider::handle:horizontal:hover {{
             background: {t['accent_hover']};
         }}
 
-        /* TableWidget */
+        /* List table (converter) */
         QTableWidget {{
-            background-color: {t['bg_card']};
-            alternate-background-color: {t['bg_card_alt']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border']};
-            border-radius: 6px;
-            gridline-color: {t['border_light']};
-            selection-background-color: {t['accent_soft']};
-            selection-color: {t['text_primary']};
+            background-color: {t['surfaceContainerLow']};
+            alternate-background-color: {t['surfaceContainer']};
+            color: {t['onSurface']};
+            border: none;
+            border-radius: 12px;
+            gridline-color: transparent;
+            selection-background-color: {t['secondaryContainer']};
+            selection-color: {t['onSecondaryContainer']};
+            outline: none;
         }}
         QTableWidget::item {{
-            padding: 6px 10px;
+            padding: 8px 12px;
         }}
         QHeaderView::section {{
-            background-color: {t['bg_card_alt']};
-            color: {t['text_secondary']};
-            font-weight: 600;
-            font-size: 12.5px;
-            padding: 8px 10px;
+            background-color: {t['surfaceContainerLow']};
+            color: {t['onSurfaceVariant']};
+            {_ts('labelLarge')}
+            padding: 12px 12px;
             border: none;
-            border-bottom: 1px solid {t['border']};
+            border-bottom: 1px solid {t['outlineVariant']};
         }}
 
-        /* GroupBox */
         QGroupBox {{
-            font-weight: 600;
-            font-size: 13px;
-            border: 1px solid {t['border']};
-            border-radius: 6px;
-            margin-top: 12px;
-            padding-top: 14px;
-            background-color: {t['bg_card']};
-            color: {t['text_primary']};
+            {_ts('titleSmall')}
+            border: none;
+            border-radius: 16px;
+            margin-top: 14px;
+            padding-top: 18px;
+            background-color: {t['surfaceContainer']};
+            color: {t['onSurface']};
         }}
         QGroupBox::title {{
             subcontrol-origin: margin;
             subcontrol-position: top left;
-            left: 14px;
+            left: 16px;
             padding: 0 6px;
-            color: {t['accent_title']};
+            color: {t['primary']};
         }}
 
-        /* Thumbnail Container */
         #thumbnail_frame {{
-            background-color: {t['bg_card_alt']};
-            border: 1px solid {t['border']};
-            border-radius: 6px;
+            background-color: {t['surfaceContainerHigh']};
+            border: none;
+            border-radius: 12px;
         }}
 
-        /* Badges */
         QLabel[class="badge_success"] {{
-            background-color: {t['success_soft']};
-            color: {t['success']};
-            border: 1px solid {t['success']};
-            border-radius: 4px;
-            padding: 2px 8px;
-            font-weight: 600;
-            font-size: 11.5px;
+            background-color: {t['successContainer']};
+            color: {t['onSuccessContainer']};
+            border: none;
+            border-radius: 8px;
+            padding: 3px 10px;
+            {_ts('labelMedium')}
         }}
         QLabel[class="badge_warning"] {{
-            background-color: {t['warning_soft']};
-            color: {t['warning']};
-            border: 1px solid {t['warning']};
-            border-radius: 4px;
-            padding: 2px 8px;
-            font-weight: 600;
-            font-size: 11.5px;
+            background-color: {t['warningContainer']};
+            color: {t['onWarningContainer']};
+            border: none;
+            border-radius: 8px;
+            padding: 3px 10px;
+            {_ts('labelMedium')}
         }}
 
-        /* Header Language Selector */
         QComboBox[class="lang_combo"] {{
-            background-color: {t['bg_card']};
-            color: {t['text_primary']};
-            border: 1px solid {t['border']};
-            border-radius: 5px;
-            padding: 4px 6px 4px 10px;
-            min-width: 96px;
-            min-height: 22px;
-            font-size: 12.5px;
-            font-weight: 500;
+            background-color: {t['surfaceContainerHigh']};
+            color: {t['onSurface']};
+            border: none;
+            border-radius: 20px;
+            padding: 0px 8px 0px 16px;
+            min-width: 140px;
+            min-height: 24px;
+            {_ts('labelLarge')}
         }}
         QComboBox[class="lang_combo"]:hover {{
-            background-color: {t['bg_hover']};
-            border-color: {t['accent']};
+            background-color: {t['surfaceContainerHighest']};
         }}
 
-        /* TabWidget (Compressor Dual-Mode) */
+        /* Segmented / connected button group look for tabs */
         QTabWidget::pane {{
-            border: 1px solid {t['border']};
-            border-radius: 6px;
-            background-color: {t['bg_card']};
-            top: -1px;
+            border: none;
+            background-color: transparent;
+            top: 12px;
+        }}
+        QTabWidget::tab-bar {{
+            alignment: left;
+        }}
+        QTabBar {{
+            qproperty-drawBase: 0;
+            background: transparent;
         }}
         QTabBar::tab {{
-            background-color: {t['bg_card_alt']};
-            color: {t['text_secondary']};
-            border: 1px solid {t['border']};
-            border-bottom: none;
-            border-top-left-radius: 5px;
-            border-top-right-radius: 5px;
-            padding: 8px 18px;
-            margin-right: 4px;
-            font-size: 13px;
-            font-weight: 600;
+            background-color: {t['surfaceContainerHigh']};
+            color: {t['onSurfaceVariant']};
+            border: none;
+            border-radius: 8px;
+            padding: 0px 24px;
+            min-height: 40px;
+            margin-right: 2px;
+            {_ts('labelLarge')}
+        }}
+        QTabBar::tab:first {{
+            border-top-left-radius: 20px;
+            border-bottom-left-radius: 20px;
+        }}
+        QTabBar::tab:last {{
+            border-top-right-radius: 20px;
+            border-bottom-right-radius: 20px;
+            margin-right: 0px;
         }}
         QTabBar::tab:hover {{
-            background-color: {t['bg_hover']};
-            color: {t['text_primary']};
+            background-color: {t['surfaceContainerHighest']};
+            color: {t['onSurface']};
         }}
         QTabBar::tab:selected {{
-            background-color: {t['bg_card']};
-            color: {t['accent_title']};
-            border-color: {t['border']};
-            border-top: 2px solid {t['accent']};
+            background-color: {t['secondaryContainer']};
+            color: {t['onSecondaryContainer']};
+            border-radius: 20px;
         }}
         """

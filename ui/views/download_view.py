@@ -12,10 +12,10 @@ from PySide6.QtCore import QSize, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -30,9 +30,12 @@ from core.downloader_engine import DownloaderEngine, ParsedMediaItem
 from core.i18n import I18nManager, tr
 from core.task_manager import TaskItem, TaskManager, TaskStatus, TaskType
 from core.utils import format_bytes, format_speed, format_time
+from ui.m3.widgets import M3Button, M3ProgressBar
 from ui.components.format_card_selector import ALL_FORMAT_KEYS, FormatCardSelector
 from ui.components.format_options_panel import FormatOptionsPanel
 from ui.components.hero_banner import PageHeaderWidget
+from ui.components.responsive_container import CenteredPageContainer
+from ui.components.styled_dialog import StyledDialog
 from ui.components.thumbnail_widget import ThumbnailWidget
 from ui.components.toast import ToastManager, ToastType
 from ui.icons import get_icon, render_svg_pixmap
@@ -89,11 +92,14 @@ class DownloadView(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.setSpacing(14)
-        layout.setContentsMargins(28, 20, 28, 24)
+        self._page_container = CenteredPageContainer(
+            max_width=1080,
+            h_margin=32,
+            v_margin_top=24,
+            v_margin_bottom=28,
+            spacing=16,
+        )
+        layout = self._page_container.content_layout
 
         # 1. Editorial Page Header
         self.page_header = PageHeaderWidget(
@@ -120,12 +126,12 @@ class DownloadView(QWidget):
 
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText(tr("dl.url_ph"))
-        self.url_input.setFixedHeight(36)
+        self.url_input.setFixedHeight(48)
         self.url_input.textChanged.connect(self._on_url_text_changed)
         self.url_input.returnPressed.connect(self._start_parse)
         input_bar.addWidget(self.url_input, 1)
 
-        self.paste_btn = QPushButton(tr("dl.paste"))
+        self.paste_btn = M3Button(tr("dl.paste"))
         self.paste_btn.setFixedHeight(36)
         self.paste_btn.setMinimumWidth(78)
         self.paste_btn.setIconSize(QSize(14, 14))
@@ -133,7 +139,7 @@ class DownloadView(QWidget):
         self.paste_btn.clicked.connect(self._paste_clipboard)
         input_bar.addWidget(self.paste_btn)
 
-        self.batch_toggle_btn = QPushButton(tr("dl.batch_mode"))
+        self.batch_toggle_btn = M3Button(tr("dl.batch_mode"))
         self.batch_toggle_btn.setProperty("class", "toggle_btn")
         self.batch_toggle_btn.setCheckable(True)
         self.batch_toggle_btn.setFixedHeight(36)
@@ -143,7 +149,7 @@ class DownloadView(QWidget):
         self.batch_toggle_btn.toggled.connect(self._toggle_batch_mode)
         input_bar.addWidget(self.batch_toggle_btn)
 
-        self.parse_btn = QPushButton(tr("dl.parse"))
+        self.parse_btn = M3Button(tr("dl.parse"))
         self.parse_btn.setProperty("class", "accent")
         self.parse_btn.setFixedHeight(36)
         self.parse_btn.setMinimumWidth(102)
@@ -156,7 +162,7 @@ class DownloadView(QWidget):
 
         self.batch_url_edit = QPlainTextEdit()
         self.batch_url_edit.setPlaceholderText(tr("dl.batch_ph"))
-        self.batch_url_edit.setFixedHeight(88)
+        self.batch_url_edit.setFixedHeight(48)
         self.batch_url_edit.setVisible(False)
         url_layout.addWidget(self.batch_url_edit)
 
@@ -217,14 +223,19 @@ class DownloadView(QWidget):
         self.m4a_cont_combo = self.options_panel.m4a_cont_combo
         self.mp3_enc_combo = self.options_panel.mp3_enc_combo
 
-        # 6. Full-Width Primary CTA Button
-        self.download_btn = QPushButton(tr("dl.btn_download", fmt="WAV"))
+        # 6. Primary CTA Button (right-aligned)
+        dl_cta_row = QHBoxLayout()
+        dl_cta_row.setContentsMargins(0, 2, 0, 0)
+        dl_cta_row.addStretch(1)
+        self.download_btn = M3Button(tr("dl.btn_download", fmt="WAV"))
         self.download_btn.setProperty("class", "primary")
         self.download_btn.setFixedHeight(44)
+        self.download_btn.setMinimumWidth(220)
         self.download_btn.setIconSize(QSize(17, 17))
         self.download_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.download_btn.clicked.connect(self._start_download)
-        layout.addWidget(self.download_btn)
+        dl_cta_row.addWidget(self.download_btn)
+        layout.addLayout(dl_cta_row)
 
         # 7. Active Task Progress Section
         self.task_section = QWidget()
@@ -269,7 +280,7 @@ class DownloadView(QWidget):
         stats_top.addWidget(self.active_pct_lbl)
         right_v.addLayout(stats_top)
 
-        self.active_progress_bar = QProgressBar()
+        self.active_progress_bar = M3ProgressBar()
         self.active_progress_bar.setRange(0, 100)
         self.active_progress_bar.setValue(0)
         self.active_progress_bar.setFixedHeight(6)
@@ -282,13 +293,13 @@ class DownloadView(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.active_tasks_btn = QPushButton(tr("dl.queue_btn"))
+        self.active_tasks_btn = M3Button(tr("dl.queue_btn"))
         self.active_tasks_btn.setFixedHeight(32)
         self.active_tasks_btn.setMinimumWidth(84)
         self.active_tasks_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.active_tasks_btn.clicked.connect(self.view_tasks_requested.emit)
 
-        self.active_cancel_btn = QPushButton(tr("common.cancel"))
+        self.active_cancel_btn = M3Button(tr("common.cancel"))
         self.active_cancel_btn.setProperty("class", "danger")
         self.active_cancel_btn.setFixedHeight(32)
         self.active_cancel_btn.setMinimumWidth(68)
@@ -305,7 +316,7 @@ class DownloadView(QWidget):
 
         layout.addStretch(1)
 
-        scroll.setWidget(content)
+        scroll.setWidget(self._page_container)
         outer_layout.addWidget(scroll)
 
     def retranslate(self):
@@ -353,15 +364,15 @@ class DownloadView(QWidget):
         self.active_cancel_btn.setIcon(get_icon("close", t["danger"], 13))
 
         self.preview_title.setStyleSheet(
-            f"font-size: 15px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
+            f"font-size: 16px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
         )
         self.preview_platform_tag.setStyleSheet(
-            f'font-family: "{disp}", sans-serif; font-size: 11.5px; font-weight: 700; letter-spacing: 1px; '
+            f'font-family: "{disp}", sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 1px; '
             f"background-color: {t['accent_soft']}; color: {t['accent_title']}; "
             f"border: 1px solid {t['accent_border']}; border-radius: 3px; padding: 2px 8px;"
         )
         self.active_title_lbl.setStyleSheet(
-            f"font-size: 13.5px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
+            f"font-size: 14px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
         )
         self.active_pct_lbl.setStyleSheet(
             f'font-family: "{disp}", sans-serif; font-size: 14px; font-weight: 700; '
@@ -422,7 +433,7 @@ class DownloadView(QWidget):
     def _start_parse(self):
         url = self.url_input.text().strip()
         if not url:
-            QMessageBox.warning(self, tr("common.input_error"), tr("dl.no_url_msg"))
+            StyledDialog.warning(self, tr("common.input_error"), tr("dl.no_url_msg"))
             return
 
         if self._parse_thread and self._parse_thread.isRunning():
@@ -449,7 +460,7 @@ class DownloadView(QWidget):
         self.current_parsed_items = items
 
         if not items:
-            QMessageBox.warning(self, tr("dl.parse_empty_title"), tr("dl.parse_empty_msg"))
+            StyledDialog.warning(self, tr("dl.parse_empty_title"), tr("dl.parse_empty_msg"))
             return
 
         first = items[0]
@@ -481,7 +492,7 @@ class DownloadView(QWidget):
         self.parse_btn.setEnabled(True)
         self.parse_btn.setText(tr("dl.parse"))
         self.thumb_widget.show_placeholder()
-        QMessageBox.critical(self, tr("dl.parse_fail_title"), tr("dl.parse_fail_msg", err=err_msg))
+        StyledDialog.critical(self, tr("dl.parse_fail_title"), tr("dl.parse_fail_msg", err=err_msg))
 
     def _start_download(self):
         cfg = self.config_mgr.get()
@@ -500,7 +511,7 @@ class DownloadView(QWidget):
                 urls = [single]
 
         if not urls:
-            QMessageBox.warning(self, tr("dl.no_dl_url_title"), tr("dl.no_dl_url_msg"))
+            StyledDialog.warning(self, tr("dl.no_dl_url_title"), tr("dl.no_dl_url_msg"))
             return
 
         added_count = 0

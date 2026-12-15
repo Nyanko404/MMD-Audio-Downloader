@@ -29,6 +29,7 @@ class AppConfig:
     theme: str = "light"           # Kept for backward compatibility
     theme_palette_version: int = 2
     language: str = "zh_TW"
+    ui_scale: str = "auto"        # "auto" or explicit scale factor like "1.25", "1.5"
     preferred_format: str = "WAV" # "WAV", "MP3", "MP4", "FLAC", "M4A", "MKV"
     audio_format: str = "WAV"
     audio_quality: str = "best"   # "best", "320k", "256k", "192k", "128k"

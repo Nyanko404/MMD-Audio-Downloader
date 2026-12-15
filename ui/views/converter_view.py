@@ -16,10 +16,10 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -35,9 +35,12 @@ from core.ffmpeg_engine import FFmpegEngine, MediaInfo
 from core.i18n import I18nManager, tr
 from core.task_manager import TaskManager, TaskStatus
 from core.utils import format_bytes
+from ui.m3.widgets import M3Button, M3ProgressBar
 from ui.components.format_card_selector import ALL_FORMAT_KEYS, VIDEO_FORMAT_KEYS, FormatCardSelector
 from ui.components.format_options_panel import FormatOptionsPanel
 from ui.components.hero_banner import HeroBannerWidget
+from ui.components.responsive_container import CenteredPageContainer
+from ui.components.styled_dialog import StyledDialog
 from ui.components.toast import ToastManager, ToastType
 from ui.icons import get_icon, render_svg_pixmap
 from ui.theme import ThemeManager, hex_to_rgb
@@ -122,7 +125,7 @@ class DropZoneWidget(QFrame):
         layout.addLayout(pills_layout)
         layout.addSpacing(4)
 
-        self.browse_btn = QPushButton(tr("conv.browse_add"))
+        self.browse_btn = M3Button(tr("conv.browse_add"))
         self.browse_btn.setFixedHeight(35)
         self.browse_btn.setMinimumWidth(168)
         self.browse_btn.setIconSize(QSize(15, 15))
@@ -147,16 +150,16 @@ class DropZoneWidget(QFrame):
             f"background-color: {t['accent_soft']}; border: 1px solid {t['accent_border']}; border-radius: 24px;"
         )
         self.title_lbl.setStyleSheet(
-            f"font-size: 15px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
+            f"font-size: 16px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
         )
         self.sub_lbl.setStyleSheet(
-            f"font-size: 12.5px; color: {t['text_secondary']}; background: transparent;"
+            f"font-size: 13px; color: {t['text_secondary']}; background: transparent;"
         )
         for pill in self.pill_labels:
             pill.setStyleSheet(
                 f"background-color: {t['accent_soft']}; color: {t['accent_title']}; "
                 f"border: 1px solid {t['accent_border']}; border-radius: 4px; "
-                f"padding: 3px 10px; font-size: 11.5px; font-weight: 600;"
+                f"padding: 3px 10px; font-size: 12px; font-weight: 600;"
             )
         self.browse_btn.setIcon(get_icon("folder", t["text_primary"], 15))
         self.update()
@@ -247,11 +250,14 @@ class ConverterView(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 
-        content = QWidget()
-        main_layout = QVBoxLayout(content)
-        main_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        main_layout.setContentsMargins(28, 20, 28, 22)
-        main_layout.setSpacing(14)
+        self._page_container = CenteredPageContainer(
+            max_width=1080,
+            h_margin=32,
+            v_margin_top=24,
+            v_margin_bottom=28,
+            spacing=16,
+        )
+        main_layout = self._page_container.content_layout
 
         # 1. Editorial Page Header
         self.hero_banner = HeroBannerWidget(
@@ -263,6 +269,7 @@ class ConverterView(QWidget):
 
         # 2. Drop Zone (visible when list empty)
         self.drop_zone = DropZoneWidget(self)
+        self.drop_zone.setMinimumHeight(188)
         self.drop_zone.add_files_clicked.connect(self._on_add_files)
         main_layout.addWidget(self.drop_zone)
 
@@ -313,12 +320,12 @@ class ConverterView(QWidget):
 
         self.batch_prog_label = QLabel("")
         self.batch_prog_label.setProperty("class", "muted")
-        self.batch_prog_bar = QProgressBar()
+        self.batch_prog_bar = M3ProgressBar()
         self.batch_prog_bar.setRange(0, 100)
         self.batch_prog_bar.setValue(0)
         self.batch_prog_bar.setFixedHeight(7)
 
-        self.cancel_batch_btn = QPushButton(tr("conv.cancel_batch"))
+        self.cancel_batch_btn = M3Button(tr("conv.cancel_batch"))
         self.cancel_batch_btn.setProperty("class", "danger")
         self.cancel_batch_btn.setFixedHeight(30)
         self.cancel_batch_btn.setIconSize(QSize(13, 13))
@@ -334,23 +341,23 @@ class ConverterView(QWidget):
         action_bar = QHBoxLayout()
         action_bar.setSpacing(8)
 
-        self.add_files_btn = QPushButton(tr("conv.add_files"))
+        self.add_files_btn = M3Button(tr("conv.add_files"))
         self.add_files_btn.setFixedHeight(36)
         self.add_files_btn.setIconSize(QSize(14, 14))
         self.add_files_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.add_folder_btn = QPushButton(tr("conv.add_folder"))
+        self.add_folder_btn = M3Button(tr("conv.add_folder"))
         self.add_folder_btn.setFixedHeight(36)
         self.add_folder_btn.setIconSize(QSize(14, 14))
         self.add_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.remove_sel_btn = QPushButton(tr("conv.remove_sel"))
+        self.remove_sel_btn = M3Button(tr("conv.remove_sel"))
         self.remove_sel_btn.setFixedHeight(36)
         self.remove_sel_btn.setIconSize(QSize(13, 13))
         self.remove_sel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_sel_btn.setVisible(False)
 
-        self.clear_btn = QPushButton(tr("conv.clear_list"))
+        self.clear_btn = M3Button(tr("conv.clear_list"))
         self.clear_btn.setFixedHeight(36)
         self.clear_btn.setIconSize(QSize(13, 13))
         self.clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -361,10 +368,11 @@ class ConverterView(QWidget):
         self.count_label = QLabel("")
         self.count_label.setProperty("class", "muted")
 
-        self.convert_all_btn = QPushButton(tr("conv.start_batch", fmt="WAV"))
+        self.convert_all_btn = M3Button(tr("conv.start_batch", fmt="WAV"))
         self.convert_all_btn.setProperty("class", "primary")
-        self.convert_all_btn.setFixedHeight(38)
-        self.convert_all_btn.setIconSize(QSize(14, 14))
+        self.convert_all_btn.setFixedHeight(42)
+        self.convert_all_btn.setMinimumWidth(210)
+        self.convert_all_btn.setIconSize(QSize(15, 15))
         self.convert_all_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         action_bar.addWidget(self.add_files_btn)
@@ -397,7 +405,7 @@ class ConverterView(QWidget):
 
         main_layout.addStretch(1)
 
-        scroll.setWidget(content)
+        scroll.setWidget(self._page_container)
         outer.addWidget(scroll)
 
         self.add_files_btn.clicked.connect(self._on_add_files)
@@ -482,7 +490,7 @@ class ConverterView(QWidget):
         self.guard_banner.setStyleSheet(
             f"background-color: {t['warning_soft']}; border: 1px solid {t['warning']}; border-radius: 5px;"
         )
-        self.guard_label.setStyleSheet(f"color: {t['warning']}; font-size: 12.5px; font-weight: 600; background: transparent;")
+        self.guard_label.setStyleSheet(f"color: {t['warning']}; font-size: 13px; font-weight: 600; background: transparent;")
 
     def _on_theme_changed(self, _mode: str, _accent: str):
         self._apply_theme()
@@ -718,7 +726,7 @@ class ConverterView(QWidget):
 
     def _start_batch_conversion(self):
         if not self.file_items:
-            QMessageBox.information(self, tr("conv.empty_title"), tr("conv.empty_msg"))
+            StyledDialog.information(self, tr("conv.empty_title"), tr("conv.empty_msg"))
             return
 
         cfg = self.config_mgr.get()
@@ -737,7 +745,7 @@ class ConverterView(QWidget):
                 valid_pairs.append((idx, p))
 
         if not valid_pairs:
-            QMessageBox.warning(
+            StyledDialog.warning(
                 self,
                 tr("conv.guard_all_blocked_title"),
                 tr("conv.guard_all_blocked_msg", fmt=fmt),

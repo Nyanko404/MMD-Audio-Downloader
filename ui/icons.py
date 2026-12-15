@@ -4,6 +4,7 @@ Renders HiDPI theme-aware QIcon and QPixmap assets from clean inline SVG templat
 eliminating inconsistent emoji rendering and monochrome boxes on Windows.
 """
 
+import math
 from typing import Dict, Tuple
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
@@ -209,7 +210,7 @@ SVG_ICONS: Dict[str, str] = {
     ),
 }
 
-_PIXMAP_CACHE: Dict[Tuple[str, str, int], QPixmap] = {}
+_PIXMAP_CACHE: Dict[Tuple[str, str, int, int], QPixmap] = {}
 _QUIT_HOOKED = False
 
 
@@ -230,9 +231,17 @@ def _hook_app_quit() -> None:
 
 
 def render_svg_pixmap(name: str, color: str = "#262524", size: int = 18) -> QPixmap:
-    """Render a crisp 2x HiDPI QPixmap for the named vector icon."""
+    """Render a crisp 2x-4x HiDPI QPixmap for the named vector icon."""
     _hook_app_quit()
-    cache_key = (name, color.upper(), size)
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    screen = app.primaryScreen() if app is not None else None
+    screen_dpr = screen.devicePixelRatio() if screen is not None else 2.0
+    # Rasterise at the *exact* device pixel ratio (fractional scales such as 1.25 / 1.75 included)
+    # so the SVG is never resampled from an integer-DPR bitmap.
+    dpr = max(2.0, min(4.0, round(screen_dpr * 8) / 8.0))
+
+    cache_key = (name, color.upper(), size, dpr)
     cached = _PIXMAP_CACHE.get(cache_key)
     if cached is not None:
         return cached
@@ -240,8 +249,7 @@ def render_svg_pixmap(name: str, color: str = "#262524", size: int = 18) -> QPix
     body = SVG_ICONS.get(name, SVG_ICONS["info"]).format(color=color)
     svg_str = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>'
 
-    dpr = 2
-    px = size * dpr
+    px = max(1, int(math.ceil(size * dpr)))
     pixmap = QPixmap(px, px)
     pixmap.fill(Qt.GlobalColor.transparent)
 
@@ -251,7 +259,7 @@ def render_svg_pixmap(name: str, color: str = "#262524", size: int = 18) -> QPix
     renderer.render(painter, QRectF(0, 0, px, px))
     painter.end()
 
-    pixmap.setDevicePixelRatio(dpr)
+    pixmap.setDevicePixelRatio(px / float(size))
     _PIXMAP_CACHE[cache_key] = pixmap
     return pixmap
 
@@ -259,5 +267,7 @@ def render_svg_pixmap(name: str, color: str = "#262524", size: int = 18) -> QPix
 def get_icon(name: str, color: str = "#262524", size: int = 18) -> QIcon:
     """Return a crisp theme-colored QIcon."""
     icon = QIcon()
-    icon.addPixmap(render_svg_pixmap(name, color, size))
+    # Always keep at least a 24dp master so M3 buttons (20 / 24 dp glyphs) downscale instead of
+    # upscaling a small bitmap; callers that setIconSize() smaller still get a crisp downscale.
+    icon.addPixmap(render_svg_pixmap(name, color, max(size, 24)))
     return icon

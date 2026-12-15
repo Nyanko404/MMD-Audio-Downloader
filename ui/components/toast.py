@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.m3.widgets import M3Button
 from ui.icons import get_icon, render_svg_pixmap
 from ui.theme import ThemeManager
 
@@ -94,7 +95,7 @@ class ToastWidget(QFrame):
 
         self.title_lbl = QLabel(title)
         self.title_lbl.setStyleSheet(
-            f"font-weight: 700; font-size: 13px; color: {t['text_primary']}; background: transparent;"
+            f"font-weight: 700; font-size: 14px; color: {t['text_primary']}; background: transparent;"
         )
         self.title_lbl.setWordWrap(True)
         text_layout.addWidget(self.title_lbl)
@@ -103,14 +104,14 @@ class ToastWidget(QFrame):
         if message:
             self.msg_lbl = QLabel(message)
             self.msg_lbl.setStyleSheet(
-                f"font-size: 12px; color: {t['text_secondary']}; background: transparent;"
+                f"font-size: 13px; color: {t['text_secondary']}; background: transparent;"
             )
             self.msg_lbl.setWordWrap(True)
             text_layout.addWidget(self.msg_lbl)
 
         main_layout.addLayout(text_layout, 1)
 
-        self.close_btn = QPushButton()
+        self.close_btn = M3Button()
         self.close_btn.setFixedSize(22, 22)
         self.close_btn.setIcon(get_icon("close", t["text_muted"], 12))
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)

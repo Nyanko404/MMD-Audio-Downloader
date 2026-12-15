@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -24,6 +23,8 @@ from PySide6.QtWidgets import (
 from core.i18n import I18nManager, tr
 from core.task_manager import TaskItem, TaskStatus, TaskType
 from core.utils import format_bytes, format_speed, format_time
+from ui.m3.widgets import M3Button, M3ProgressBar
+from ui.components.styled_dialog import StyledDialog
 from ui.icons import get_icon, render_svg_pixmap
 from ui.theme import ThemeManager, get_display_font_family
 
@@ -101,7 +102,7 @@ class TaskCard(QFrame):
         mid_col.addWidget(self.sub_label)
 
         # Row 4: Sleek Progress Bar
-        self.progress_bar = QProgressBar()
+        self.progress_bar = M3ProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setFixedHeight(5)
@@ -121,41 +122,41 @@ class TaskCard(QFrame):
         right_box.setSpacing(5)
         right_box.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
 
-        self.play_btn = QPushButton("試聽")
+        self.play_btn = M3Button("試聽")
         self.play_btn.setFixedHeight(32)
         self.play_btn.setIconSize(QSize(13, 13))
         self.play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.play_btn.setToolTip("於 MMD WAV 播放器試聽")
         self.play_btn.clicked.connect(self._on_play_clicked)
 
-        self.open_folder_btn = QPushButton("開啟位置")
+        self.open_folder_btn = M3Button("開啟位置")
         self.open_folder_btn.setFixedHeight(32)
         self.open_folder_btn.setIconSize(QSize(13, 13))
         self.open_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_folder_btn.setToolTip("在檔案總管中顯示檔案")
         self.open_folder_btn.clicked.connect(self._open_folder)
 
-        self.retry_btn = QPushButton("重試")
+        self.retry_btn = M3Button("重試")
         self.retry_btn.setFixedHeight(32)
         self.retry_btn.setIconSize(QSize(13, 13))
         self.retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.retry_btn.clicked.connect(lambda: self.retry_clicked.emit(self.task.task_id))
 
-        self.detail_btn = QPushButton("詳細")
+        self.detail_btn = M3Button("詳細")
         self.detail_btn.setFixedHeight(32)
         self.detail_btn.setIconSize(QSize(13, 13))
         self.detail_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.detail_btn.setToolTip("查看任務詳細資訊")
         self.detail_btn.clicked.connect(self._show_details)
 
-        self.cancel_btn = QPushButton("取消")
+        self.cancel_btn = M3Button("取消")
         self.cancel_btn.setFixedHeight(32)
         self.cancel_btn.setProperty("class", "danger")
         self.cancel_btn.setIconSize(QSize(13, 13))
         self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cancel_btn.clicked.connect(lambda: self.cancel_clicked.emit(self.task.task_id))
 
-        self.remove_btn = QPushButton()
+        self.remove_btn = M3Button()
         self.remove_btn.setFixedSize(32, 32)
         self.remove_btn.setIconSize(QSize(14, 14))
         self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -163,7 +164,7 @@ class TaskCard(QFrame):
         self.remove_btn.clicked.connect(lambda: self.remove_clicked.emit(self.task.task_id))
 
         for compact_btn in (self.play_btn, self.open_folder_btn, self.retry_btn, self.detail_btn, self.cancel_btn):
-            compact_btn.setStyleSheet("QPushButton { padding: 4px 10px; font-size: 12.5px; }")
+            compact_btn.setStyleSheet("QPushButton { padding: 4px 10px; font-size: 13px; }")
         self.remove_btn.setStyleSheet("QPushButton { padding: 0px; }")
 
         right_box.addWidget(self.play_btn)
@@ -206,17 +207,17 @@ class TaskCard(QFrame):
         self.type_badge.setStyleSheet(
             f"background-color: {t['bg_card_alt']}; color: {t['text_secondary']}; "
             f"border: 1px solid {t['border']}; border-radius: 3px; "
-            f"padding: 1px 7px; font-size: 11px; font-weight: 600;"
+            f"padding: 1px 7px; font-size: 12px; font-weight: 600;"
         )
         self.mode_badge.setStyleSheet(
             f"background-color: {t['accent_soft']}; color: {t['accent_title']}; "
             f"border: 1px solid {t['accent_border']}; border-radius: 3px; "
-            f"padding: 1px 7px; font-size: 11px; font-weight: 600;"
+            f"padding: 1px 7px; font-size: 12px; font-weight: 600;"
         )
         self.verify_pill.setStyleSheet(
             f"background-color: {t['success_soft']}; color: {t['success']}; "
             f"border: 1px solid {t['success']}; border-radius: 3px; "
-            f"padding: 1px 7px; font-size: 11px; font-weight: 600;"
+            f"padding: 1px 7px; font-size: 12px; font-weight: 600;"
         )
         self.pct_label.setStyleSheet(
             f'font-family: "{disp}", sans-serif; font-size: 14px; font-weight: 700; '
@@ -226,16 +227,22 @@ class TaskCard(QFrame):
             f"font-size: 14px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
         )
         self.sub_label.setStyleSheet(
-            f"font-size: 12px; color: {t['text_muted']}; background: transparent;"
+            f"font-size: 13px; color: {t['text_muted']}; background: transparent;"
         )
 
         if self.task.status in (TaskStatus.FAILED, TaskStatus.CANCELLED):
             status_col = t["danger"]
+            self.progress_bar.setStyleSheet(
+                f"QProgressBar {{ background-color: {t['danger_soft']}; border: none; border-radius: 4px; }}"
+                f"QProgressBar::chunk {{ background-color: {t['danger']}; border-radius: 4px; }}"
+            )
         elif self.task.status == TaskStatus.COMPLETED:
             status_col = t["success"]
+            self.progress_bar.setStyleSheet("")
         else:
             status_col = t["text_secondary"]
-        self.status_label.setStyleSheet(f"color: {status_col}; font-size: 12px; background: transparent;")
+            self.progress_bar.setStyleSheet("")
+        self.status_label.setStyleSheet(f"color: {status_col}; font-size: 13px; background: transparent;")
 
         # Button vector icons
         self.play_btn.setIcon(get_icon("play", t["text_primary"], 13))
@@ -247,7 +254,10 @@ class TaskCard(QFrame):
 
     def update_task(self, task: TaskItem):
         self.task = task
-        self._raw_title = task.title or (Path(task.source).name if task.source else "任務")
+        raw_t = (task.title or (Path(task.source).name if task.source else "任務")).strip()
+        if len(raw_t) > 90:
+            raw_t = raw_t[:89] + "…"
+        self._raw_title = raw_t
         self._raw_sub = task.source or ""
         self.title_label.setToolTip(self._raw_title)
         self.sub_label.setToolTip(self._raw_sub)
@@ -385,7 +395,7 @@ class TaskCard(QFrame):
                 lines.append(f"  · {k}: {v}")
         if self.task.error_message:
             lines.append(f"\n{tr('tasks.detail_error', val=self.task.error_message)}")
-        QMessageBox.information(self, tr("tasks.detail_title"), "\n".join(lines))
+        StyledDialog.information(self, tr("tasks.detail_title"), "\n".join(lines))
 
     def _open_folder(self):
         folder = self.task.output_dir

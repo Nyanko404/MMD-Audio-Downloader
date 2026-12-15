@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -27,8 +26,10 @@ from PySide6.QtWidgets import (
 from core.config import ConfigManager
 from core.i18n import I18nManager, tr
 from core.task_manager import TaskItem, TaskManager, TaskStatus
+from ui.m3.widgets import M3Button
 from ui.components.empty_state import EmptyStateWidget
 from ui.components.hero_banner import HeroBannerWidget
+from ui.components.styled_dialog import StyledDialog
 from ui.components.task_card import TaskCard
 from ui.components.toast import ToastManager, ToastType
 from ui.icons import get_icon
@@ -57,7 +58,8 @@ class TaskManagerView(QWidget):
 
     def _setup_ui(self):
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(28, 22, 28, 22)
+        self._main_layout = main_layout
+        main_layout.setContentsMargins(28, 20, 28, 20)
         main_layout.setSpacing(14)
 
         # 1. Editorial Page Header
@@ -89,19 +91,19 @@ class TaskManagerView(QWidget):
 
         stats_layout.addStretch(1)
 
-        self.open_folder_btn = QPushButton(tr("tasks.open_dir"))
+        self.open_folder_btn = M3Button(tr("tasks.open_dir"))
         self.open_folder_btn.setFixedHeight(34)
         self.open_folder_btn.setMinimumWidth(116)
         self.open_folder_btn.setIconSize(QSize(14, 14))
         self.open_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.clear_btn = QPushButton(tr("tasks.clear_done"))
+        self.clear_btn = M3Button(tr("tasks.clear_done"))
         self.clear_btn.setFixedHeight(34)
         self.clear_btn.setMinimumWidth(124)
         self.clear_btn.setIconSize(QSize(14, 14))
         self.clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.export_btn = QPushButton(tr("tasks.export"))
+        self.export_btn = M3Button(tr("tasks.export"))
         self.export_btn.setFixedHeight(34)
         self.export_btn.setMinimumWidth(96)
         self.export_btn.setIconSize(QSize(14, 14))
@@ -117,10 +119,10 @@ class TaskManagerView(QWidget):
         filter_bar.setSpacing(8)
         self.filter_group = QButtonGroup(self)
 
-        self.btn_all = QPushButton(tr("tasks.filter_all"))
-        self.btn_running = QPushButton(tr("tasks.filter_running"))
-        self.btn_completed = QPushButton(tr("tasks.filter_completed"))
-        self.btn_failed = QPushButton(tr("tasks.filter_failed"))
+        self.btn_all = M3Button(tr("tasks.filter_all"))
+        self.btn_running = M3Button(tr("tasks.filter_running"))
+        self.btn_completed = M3Button(tr("tasks.filter_completed"))
+        self.btn_failed = M3Button(tr("tasks.filter_failed"))
 
         for b in (self.btn_all, self.btn_running, self.btn_completed, self.btn_failed):
             b.setCheckable(True)
@@ -170,17 +172,17 @@ class TaskManagerView(QWidget):
         self.pill_running.setStyleSheet(
             f"background-color: {t['accent_soft']}; color: {t['accent_title']}; "
             f"border: 1px solid {t['accent_border']}; border-radius: 4px; "
-            f"padding: 4px 12px; font-size: 12.5px; font-weight: 700;"
+            f"padding: 4px 12px; font-size: 13px; font-weight: 700;"
         )
         self.pill_completed.setStyleSheet(
             f"background-color: {t['success_soft']}; color: {t['success']}; "
             f"border: 1px solid {t['success']}; border-radius: 4px; "
-            f"padding: 4px 12px; font-size: 12.5px; font-weight: 700;"
+            f"padding: 4px 12px; font-size: 13px; font-weight: 700;"
         )
         self.pill_failed.setStyleSheet(
             f"background-color: {t['danger_soft']}; color: {t['danger']}; "
             f"border: 1px solid {t['danger']}; border-radius: 4px; "
-            f"padding: 4px 12px; font-size: 12.5px; font-weight: 700;"
+            f"padding: 4px 12px; font-size: 13px; font-weight: 700;"
         )
 
         self.open_folder_btn.setIcon(get_icon("folder_open", t["text_primary"], 14))
@@ -294,7 +296,7 @@ class TaskManagerView(QWidget):
             else:
                 subprocess.Popen(["xdg-open", out_dir])
         else:
-            QMessageBox.warning(self, tr("tasks.dir_missing_title"), tr("tasks.dir_missing_msg", path=out_dir))
+            StyledDialog.warning(self, tr("tasks.dir_missing_title"), tr("tasks.dir_missing_msg", path=out_dir))
 
     def _clear_completed(self):
         tasks = self.task_manager.get_all_tasks()
@@ -329,7 +331,7 @@ class TaskManagerView(QWidget):
                     toast_type=ToastType.SUCCESS,
                 )
             except Exception as e:
-                QMessageBox.critical(self, tr("tasks.export_fail"), tr("tasks.export_fail_msg", err=e))
+                StyledDialog.critical(self, tr("tasks.export_fail"), tr("tasks.export_fail_msg", err=e))
 
     def _on_theme_changed(self, mode: str, accent: str):
         self._apply_theme()
@@ -354,3 +356,9 @@ class TaskManagerView(QWidget):
         if self.empty_state.action_btn is not None:
             self.empty_state.action_btn.setText(tr("tasks.empty_action"))
         self._update_stats_display()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_main_layout"):
+            side = max(32, (self.width() - 1080) // 2)
+            self._main_layout.setContentsMargins(side, 20, side, 20)

@@ -13,8 +13,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import yt_dlp
-from yt_dlp.utils import DownloadCancelled
+def _get_yt_dlp():
+    """Lazy-import yt_dlp on first use to keep application startup instant."""
+    import yt_dlp
+    return yt_dlp
+
 
 from core.ffmpeg_engine import FFmpegEngine, MMDVerificationResult
 from core.i18n import tr
@@ -100,6 +103,7 @@ class DownloaderEngine:
         }
 
         try:
+            yt_dlp = _get_yt_dlp()
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 if cancel_check and cancel_check():
                     raise InterruptedError("解析已取消")
@@ -252,6 +256,9 @@ class DownloaderEngine:
         downloaded_files: List[str] = []
         postprocessor_files: List[str] = []
 
+        yt_dlp = _get_yt_dlp()
+        DownloadCancelled = yt_dlp.utils.DownloadCancelled
+
         def ydl_progress_hook(d: Dict[str, Any]):
             if cancel_check and cancel_check():
                 raise DownloadCancelled("使用者取消下載")
@@ -385,6 +392,7 @@ class DownloaderEngine:
                 ydl_opts["merge_output_format"] = target_format.lower()
 
         try:
+            yt_dlp = _get_yt_dlp()
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=True)
                 if not info:

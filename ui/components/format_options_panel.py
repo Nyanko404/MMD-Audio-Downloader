@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from core.config import ConfigManager
 from core.i18n import I18nManager, tr
+from ui.m3.widgets import M3Button
 from ui.components.format_card_selector import ALL_FORMAT_KEYS
 from ui.icons import get_icon
 from ui.theme import ThemeManager
@@ -69,7 +70,7 @@ class FormatOptionsPanel(QWidget):
     def _make_combo(self, items: List[Tuple[str, Any]], default_index: int = 0) -> QComboBox:
         """Create a combo box from (i18n_key_or_literal, userData) pairs."""
         cb = QComboBox()
-        cb.setFixedHeight(35)
+        cb.setFixedHeight(48)
         for label_spec, data in items:
             cb.addItem(self._resolve_label(label_spec), data)
         if 0 <= default_index < cb.count():
@@ -99,12 +100,15 @@ class FormatOptionsPanel(QWidget):
         v = QVBoxLayout(container)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
+        v.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         card = QFrame()
         card.setProperty("class", "card")
+        card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(18, 14, 18, 14)
         card_layout.setSpacing(10)
+        card_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         title = QLabel(tr("opt.section_fmt", fmt=fmt_key))
         title.setProperty("class", "section_title")
@@ -121,7 +125,6 @@ class FormatOptionsPanel(QWidget):
             col_pair = (idx % 2) * 2
             lbl = QLabel(tr(label_key))
             lbl.setProperty("class", "field_label")
-            lbl.setFixedWidth(96)
             self._field_labels.append((lbl, label_key))
             grid.addWidget(lbl, row, col_pair)
             grid.addWidget(widget, row, col_pair + 1)
@@ -452,15 +455,14 @@ class FormatOptionsPanel(QWidget):
 
             lbl_save = QLabel(tr("common.save_dir"))
             lbl_save.setProperty("class", "field_label")
-            lbl_save.setFixedWidth(96)
             self._field_labels.append((lbl_save, "common.save_dir"))
 
             self.save_input = QLineEdit(self.config_mgr.get().output_dir)
             self.save_input.setReadOnly(True)
-            self.save_input.setFixedHeight(35)
+            self.save_input.setFixedHeight(48)
             self._save_inputs.append(self.save_input)
 
-            browse_btn = QPushButton(tr("common.browse"))
+            browse_btn = M3Button(tr("common.browse"))
             browse_btn.setFixedHeight(35)
             browse_btn.setMinimumWidth(100)
             browse_btn.setIconSize(QSize(14, 14))
@@ -482,6 +484,12 @@ class FormatOptionsPanel(QWidget):
         self._sync_mov_enabled()
         self._sync_webm_enabled()
         self._sync_aac_enabled()
+        self._sync_stack_height()
+
+    def _sync_stack_height(self):
+        current = self.param_stack.currentWidget()
+        if current is not None:
+            self.param_stack.setFixedHeight(current.sizeHint().height())
 
     def _sync_mp4_enabled(self):
         is_copy = (self.mp4_vcodec_combo.currentData() == "copy")
@@ -516,6 +524,7 @@ class FormatOptionsPanel(QWidget):
     def set_format(self, fmt_key: str):
         idx = FORMAT_INDEX_MAP.get(fmt_key.upper(), 0)
         self.param_stack.setCurrentIndex(idx)
+        self._sync_stack_height()
 
     def sync_output_dir(self, folder: str):
         for inp in self._save_inputs:

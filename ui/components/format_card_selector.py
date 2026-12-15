@@ -5,7 +5,7 @@ with MMD crimson badges on WAV and AVI, live i18n retranslation, and Light/Dark 
 """
 
 from typing import Dict, List, Optional
-from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
@@ -57,6 +57,18 @@ class FormatCard(QFrame):
         self.key = info["key"]
         self.is_selected = False
         self._is_hovered = False
+        self._hover_progress = 0.0
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setDuration(140)
+        self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._hover_anim.valueChanged.connect(self._on_hover_anim_value)
+        self._select_progress = 0.0
+        self._select_anim = QVariantAnimation(self)
+        self._select_anim.setDuration(180)
+        sel_curve = QEasingCurve(QEasingCurve.Type.OutBack)
+        sel_curve.setOvershoot(0.55)
+        self._select_anim.setEasingCurve(sel_curve)
+        self._select_anim.valueChanged.connect(self._on_select_anim_value)
 
         self.setMinimumHeight(76)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -113,17 +125,35 @@ class FormatCard(QFrame):
     def set_selected(self, selected: bool):
         if self.is_selected != selected:
             self.is_selected = selected
+            self._select_anim.stop()
+            self._select_anim.setStartValue(self._select_progress)
+            self._select_anim.setEndValue(1.0 if selected else 0.0)
+            self._select_anim.start()
             self.update_style()
             self.update()
 
+    def _on_select_anim_value(self, val):
+        self._select_progress = float(val)
+        self.update()
+
+    def _on_hover_anim_value(self, val):
+        self._hover_progress = float(val)
+        self.update()
+
+    def _animate_hover(self, target: float):
+        self._hover_anim.stop()
+        self._hover_anim.setStartValue(self._hover_progress)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
+
     def enterEvent(self, event):
         self._is_hovered = True
-        self.update()
+        self._animate_hover(1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._is_hovered = False
-        self.update()
+        self._animate_hover(0.0)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
@@ -142,6 +172,8 @@ class FormatCard(QFrame):
             dark = tm.is_dark()
             t = tm.tokens()
             disp = get_display_font_family()
+            s = tm.ui_scale
+            self.setMinimumHeight(int(round(76 * s)))
 
             if dark:
                 if self.is_selected:
@@ -170,20 +202,20 @@ class FormatCard(QFrame):
             self.icon_label.setStyleSheet("background: transparent;")
             self.title_label.setStyleSheet(
                 f'font-family: "{disp}", "Arial Narrow", sans-serif; '
-                f"font-size: 18px; font-weight: 700; letter-spacing: 0.8px; "
+                f"font-size: {max(14, int(round(18 * s)))}px; font-weight: 700; letter-spacing: 0.8px; "
                 f"color: {title_col}; background: transparent; padding: 0px;"
             )
             self.tag_label.setStyleSheet(
-                f"font-size: 11.5px; font-weight: 600; color: {tag_col}; background: transparent; padding: 0px;"
+                f"font-size: {max(10, int(round(11.5 * s)))}px; font-weight: 600; color: {tag_col}; background: transparent; padding: 0px;"
             )
             self.meta_label.setStyleSheet(
-                f"font-size: 10.5px; color: {meta_col}; background: transparent; padding: 0px;"
+                f"font-size: {max(9, int(round(10.5 * s)))}px; color: {meta_col}; background: transparent; padding: 0px;"
             )
             if self.mmd_pill is not None:
                 badge_bg = "#C8374A" if self.info.get("red_badge") else t["accent"]
                 badge_fg = "#FFFFFF" if self.info.get("red_badge") else t["accent_text"]
                 self.mmd_pill.setStyleSheet(
-                    f'font-family: "{disp}", sans-serif; font-size: 9.5px; font-weight: 700; '
+                    f'font-family: "{disp}", sans-serif; font-size: 11px; font-weight: 700; '
                     f"letter-spacing: 0.8px; padding: 1px 5px; border-radius: 3px; "
                     f"background-color: {badge_bg}; color: {badge_fg};"
                 )
@@ -197,7 +229,8 @@ class FormatCard(QFrame):
 
         w = self.width()
         h = self.height()
-        radius = 6
+        sp = max(0.0, min(1.2, self._select_progress))
+        radius = 14.0 + 8.0 * sp
 
         tm = ThemeManager()
         t = tm.tokens()
@@ -209,9 +242,23 @@ class FormatCard(QFrame):
         if self.is_selected:
             bg_color = QColor(t["accent_soft"])
             border_pen = QPen(QColor(r, g, b), 1.8)
-        elif self._is_hovered:
-            bg_color = QColor(t["bg_hover"])
-            border_pen = QPen(QColor(t["border_strong"]), 1.2)
+        elif self._hover_progress > 0.01:
+            base = QColor(t["bg_card"])
+            hov = QColor(t["bg_hover"])
+            p = self._hover_progress
+            bg_color = QColor(
+                int(base.red() + (hov.red() - base.red()) * p),
+                int(base.green() + (hov.green() - base.green()) * p),
+                int(base.blue() + (hov.blue() - base.blue()) * p),
+            )
+            b_base = QColor(t["border"])
+            b_hov = QColor(t["border_strong"])
+            border_col = QColor(
+                int(b_base.red() + (b_hov.red() - b_base.red()) * p),
+                int(b_base.green() + (b_hov.green() - b_base.green()) * p),
+                int(b_base.blue() + (b_hov.blue() - b_base.blue()) * p),
+            )
+            border_pen = QPen(border_col, 1.0 + 0.3 * p)
         else:
             bg_color = QColor(t["bg_card"])
             border_pen = QPen(QColor(t["border"]), 1.0)
