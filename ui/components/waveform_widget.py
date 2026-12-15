@@ -29,7 +29,10 @@ class WaveformWidget(QWidget):
         self.setMinimumHeight(64)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        ThemeManager().theme_changed.connect(lambda *_: self.update())
+        ThemeManager().theme_changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, *_):
+        self.update()
 
     def set_peaks(self, peaks: List[float], duration: float = 0.0) -> None:
         self.peaks = peaks

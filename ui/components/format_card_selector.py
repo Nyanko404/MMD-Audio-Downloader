@@ -215,7 +215,7 @@ class FormatCard(QFrame):
                 badge_bg = "#C8374A" if self.info.get("red_badge") else t["accent"]
                 badge_fg = "#FFFFFF" if self.info.get("red_badge") else t["accent_text"]
                 self.mmd_pill.setStyleSheet(
-                    f'font-family: "{disp}", sans-serif; font-size: 11px; font-weight: 700; '
+                    f'font-family: "{disp}", sans-serif; font-size: 9.5px; font-weight: 700; '
                     f"letter-spacing: 0.8px; padding: 1px 5px; border-radius: 3px; "
                     f"background-color: {badge_bg}; color: {badge_fg};"
                 )

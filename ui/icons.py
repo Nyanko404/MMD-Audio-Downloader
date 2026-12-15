@@ -237,9 +237,7 @@ def render_svg_pixmap(name: str, color: str = "#262524", size: int = 18) -> QPix
     app = QApplication.instance()
     screen = app.primaryScreen() if app is not None else None
     screen_dpr = screen.devicePixelRatio() if screen is not None else 2.0
-    # Rasterise at the *exact* device pixel ratio (fractional scales such as 1.25 / 1.75 included)
-    # so the SVG is never resampled from an integer-DPR bitmap.
-    dpr = max(2.0, min(4.0, round(screen_dpr * 8) / 8.0))
+    dpr = max(2, min(4, int(math.ceil(screen_dpr))))
 
     cache_key = (name, color.upper(), size, dpr)
     cached = _PIXMAP_CACHE.get(cache_key)
@@ -249,7 +247,7 @@ def render_svg_pixmap(name: str, color: str = "#262524", size: int = 18) -> QPix
     body = SVG_ICONS.get(name, SVG_ICONS["info"]).format(color=color)
     svg_str = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>'
 
-    px = max(1, int(math.ceil(size * dpr)))
+    px = size * dpr
     pixmap = QPixmap(px, px)
     pixmap.fill(Qt.GlobalColor.transparent)
 
@@ -259,7 +257,7 @@ def render_svg_pixmap(name: str, color: str = "#262524", size: int = 18) -> QPix
     renderer.render(painter, QRectF(0, 0, px, px))
     painter.end()
 
-    pixmap.setDevicePixelRatio(px / float(size))
+    pixmap.setDevicePixelRatio(dpr)
     _PIXMAP_CACHE[cache_key] = pixmap
     return pixmap
 
@@ -267,7 +265,5 @@ def render_svg_pixmap(name: str, color: str = "#262524", size: int = 18) -> QPix
 def get_icon(name: str, color: str = "#262524", size: int = 18) -> QIcon:
     """Return a crisp theme-colored QIcon."""
     icon = QIcon()
-    # Always keep at least a 24dp master so M3 buttons (20 / 24 dp glyphs) downscale instead of
-    # upscaling a small bitmap; callers that setIconSize() smaller still get a crisp downscale.
-    icon.addPixmap(render_svg_pixmap(name, color, max(size, 24)))
+    icon.addPixmap(render_svg_pixmap(name, color, size))
     return icon

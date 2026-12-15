@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.m3.widgets import M3Button
 from ui.icons import get_icon, render_svg_pixmap
 from ui.theme import ThemeManager, get_display_font_family
 
@@ -124,7 +123,7 @@ class StyledDialog(QDialog):
         eyebrow = QLabel(eyebrow_text)
         eyebrow.setStyleSheet(
             f'font-family: "{disp}", sans-serif;'
-            f"font-size: 12px; font-weight: 700; letter-spacing: 1.6px;"
+            f"font-size: 11px; font-weight: 700; letter-spacing: 1.6px;"
             f"color: {badge_fg}; background: transparent;"
         )
         title_lbl = QLabel(self._title_text)
@@ -136,7 +135,7 @@ class StyledDialog(QDialog):
         title_col.addWidget(title_lbl)
         header_row.addLayout(title_col, 1)
 
-        close_btn = M3Button()
+        close_btn = QPushButton()
         close_btn.setFixedSize(32, 32)
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setIcon(get_icon("close", t["text_secondary"], 14))
@@ -159,7 +158,7 @@ class StyledDialog(QDialog):
         msg_lbl.setWordWrap(True)
         msg_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         msg_lbl.setStyleSheet(
-            f"font-size: 14px; line-height: 1.45; color: {t['text_secondary']};"
+            f"font-size: 13.5px; line-height: 1.45; color: {t['text_secondary']};"
             f"background: transparent; padding: 2px 2px;"
         )
 
@@ -180,14 +179,14 @@ class StyledDialog(QDialog):
         footer_row.addStretch(1)
 
         if self._kind == "error":
-            copy_btn = M3Button("複製錯誤")
+            copy_btn = QPushButton("複製錯誤")
             copy_btn.setFixedHeight(36)
             copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             copy_btn.setStyleSheet(
                 f"QPushButton {{"
                 f"  background-color: {t['bg_card_alt']}; color: {t['text_primary']};"
                 f"  border: 1px solid {t['border']}; border-radius: 18px;"
-                f"  padding: 0px 16px; font-size: 14px; font-weight: 500;"
+                f"  padding: 0px 16px; font-size: 13px; font-weight: 500;"
                 f"}}"
                 f"QPushButton:hover {{"
                 f"  background-color: {t['bg_hover']}; border-color: {t['border_strong']};"
@@ -204,7 +203,7 @@ class StyledDialog(QDialog):
             copy_btn.clicked.connect(_copy_err)
             footer_row.addWidget(copy_btn)
 
-        ok_btn = M3Button("確定")
+        ok_btn = QPushButton("確定")
         ok_btn.setDefault(True)
         ok_btn.setAutoDefault(True)
         ok_btn.setFixedHeight(36)
@@ -214,7 +213,7 @@ class StyledDialog(QDialog):
             f"QPushButton {{"
             f"  background-color: {btn_bg}; color: {btn_fg};"
             f"  border: none; border-radius: 18px;"
-            f"  padding: 0px 22px; font-size: 14px; font-weight: 700;"
+            f"  padding: 0px 22px; font-size: 13px; font-weight: 700;"
             f"}}"
             f"QPushButton:hover {{ opacity: 0.92; }}"
         )

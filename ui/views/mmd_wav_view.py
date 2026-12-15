@@ -33,7 +33,6 @@ from core.ffmpeg_engine import MMDVerificationResult
 from core.i18n import I18nManager, tr
 from core.task_manager import TaskManager
 from core.utils import parse_time_to_seconds
-from ui.m3.widgets import M3Button
 from ui.components.audio_player import AudioPlayerWidget
 from ui.components.hero_banner import HeroBannerWidget
 from ui.components.responsive_container import CenteredPageContainer
@@ -118,13 +117,14 @@ class MMDWavView(QWidget):
         row1.setSpacing(10)
         self.lbl_url = QLabel(tr("mmd.lbl_url"))
         self.lbl_url.setProperty("class", "field_label")
+        self.lbl_url.setFixedWidth(int(round(86 * self.theme_mgr.ui_scale)))
 
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText(tr("mmd.url_ph"))
-        self.url_input.setFixedHeight(48)
+        self.url_input.setFixedHeight(36)
         self.url_input.textEdited.connect(self._on_url_edited)
 
-        self.paste_url_btn = M3Button(tr("mmd.paste_url"))
+        self.paste_url_btn = QPushButton(tr("mmd.paste_url"))
         self.paste_url_btn.setFixedHeight(36)
         self.paste_url_btn.setMinimumWidth(108)
         self.paste_url_btn.setIconSize(QSize(14, 14))
@@ -157,13 +157,14 @@ class MMDWavView(QWidget):
         row2.setSpacing(10)
         self.lbl_file = QLabel(tr("mmd.lbl_file"))
         self.lbl_file.setProperty("class", "field_label")
+        self.lbl_file.setFixedWidth(int(round(86 * self.theme_mgr.ui_scale)))
 
         self.file_path_label = QLineEdit()
         self.file_path_label.setReadOnly(True)
         self.file_path_label.setPlaceholderText(tr("mmd.file_ph"))
-        self.file_path_label.setFixedHeight(48)
+        self.file_path_label.setFixedHeight(36)
 
-        self.clear_file_btn = M3Button()
+        self.clear_file_btn = QPushButton()
         self.clear_file_btn.setFixedSize(36, 36)
         self.clear_file_btn.setIconSize(QSize(14, 14))
         self.clear_file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -171,7 +172,7 @@ class MMDWavView(QWidget):
         self.clear_file_btn.setVisible(False)
         self.clear_file_btn.clicked.connect(self._clear_local_file)
 
-        self.browse_btn = M3Button(tr("common.browse_file"))
+        self.browse_btn = QPushButton(tr("common.browse_file"))
         self.browse_btn.setFixedHeight(36)
         self.browse_btn.setMinimumWidth(108)
         self.browse_btn.setIconSize(QSize(14, 14))
@@ -217,17 +218,19 @@ class MMDWavView(QWidget):
         # Row 0: Sample rate & Channels
         self.lbl_sr = QLabel(tr("mmd.lbl_sr"))
         self.lbl_sr.setProperty("class", "field_label")
+        self.lbl_sr.setFixedWidth(int(round(86 * self.theme_mgr.ui_scale)))
         self.sr_combo = QComboBox()
         self.sr_combo.addItem("44,100 Hz (MMD)", 44100)
         self.sr_combo.addItem("48,000 Hz", 48000)
-        self.sr_combo.setFixedHeight(48)
+        self.sr_combo.setFixedHeight(36)
 
         self.lbl_ch = QLabel(tr("mmd.lbl_ch"))
         self.lbl_ch.setProperty("class", "field_label")
+        self.lbl_ch.setFixedWidth(int(round(86 * self.theme_mgr.ui_scale)))
         self.ch_combo = QComboBox()
         self.ch_combo.addItem(tr("opt.ch_stereo"), 2)
         self.ch_combo.addItem(tr("opt.ch_mono"), 1)
-        self.ch_combo.setFixedHeight(48)
+        self.ch_combo.setFixedHeight(36)
 
         grid.addWidget(self.lbl_sr, 0, 0)
         grid.addWidget(self.sr_combo, 0, 1)
@@ -237,26 +240,28 @@ class MMDWavView(QWidget):
         # Row 1: Volume Gain & Trimming
         self.lbl_gain = QLabel(tr("mmd.lbl_gain"))
         self.lbl_gain.setProperty("class", "field_label")
+        self.lbl_gain.setFixedWidth(int(round(86 * self.theme_mgr.ui_scale)))
         self.gain_spin = QDoubleSpinBox()
         self.gain_spin.setRange(-24.0, 24.0)
         self.gain_spin.setValue(0.0)
         self.gain_spin.setSingleStep(0.5)
         self.gain_spin.setSuffix(" dB")
-        self.gain_spin.setFixedHeight(48)
+        self.gain_spin.setFixedHeight(36)
 
         self.lbl_trim = QLabel(tr("mmd.lbl_trim"))
         self.lbl_trim.setProperty("class", "field_label")
+        self.lbl_trim.setFixedWidth(int(round(86 * self.theme_mgr.ui_scale)))
 
         trim_box = QHBoxLayout()
         trim_box.setSpacing(8)
         self.trim_start_input = QLineEdit()
         self.trim_start_input.setPlaceholderText(tr("mmd.trim_start_ph"))
-        self.trim_start_input.setFixedHeight(48)
+        self.trim_start_input.setFixedHeight(36)
         self.to_lbl = QLabel(tr("mmd.trim_to"))
         self.to_lbl.setProperty("class", "muted")
         self.trim_end_input = QLineEdit()
         self.trim_end_input.setPlaceholderText(tr("mmd.trim_end_ph"))
-        self.trim_end_input.setFixedHeight(48)
+        self.trim_end_input.setFixedHeight(36)
         trim_box.addWidget(self.trim_start_input, 1)
         trim_box.addWidget(self.to_lbl)
         trim_box.addWidget(self.trim_end_input, 1)
@@ -288,7 +293,7 @@ class MMDWavView(QWidget):
         cta_row.setContentsMargins(0, 2, 0, 0)
         cta_row.setSpacing(12)
 
-        self.adv_toggle_btn = M3Button()
+        self.adv_toggle_btn = QPushButton()
         self.adv_toggle_btn.setProperty("class", "toggle_btn")
         self.adv_toggle_btn.setCheckable(True)
         self.adv_toggle_btn.setChecked(False)
@@ -299,7 +304,7 @@ class MMDWavView(QWidget):
 
         cta_row.addStretch(1)
 
-        self.process_btn = M3Button(tr("mmd.btn_process"))
+        self.process_btn = QPushButton(tr("mmd.btn_process"))
         self.process_btn.setProperty("class", "primary")
         self.process_btn.setFixedHeight(44)
         self.process_btn.setMinimumWidth(220)
@@ -332,11 +337,11 @@ class MMDWavView(QWidget):
 
         result_btns = QHBoxLayout()
         result_btns.setSpacing(10)
-        self.result_open_btn = M3Button(tr("common.open_file"))
+        self.result_open_btn = QPushButton(tr("common.open_file"))
         self.result_open_btn.setFixedHeight(34)
         self.result_open_btn.setMinimumWidth(104)
         self.result_open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.result_folder_btn = M3Button(tr("mmd.btn_open_folder"))
+        self.result_folder_btn = QPushButton(tr("mmd.btn_open_folder"))
         self.result_folder_btn.setFixedHeight(34)
         self.result_folder_btn.setMinimumWidth(134)
         self.result_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -390,15 +395,15 @@ class MMDWavView(QWidget):
         self.line_left.setStyleSheet(f"background-color: {t['border']}; border: none;")
         self.line_right.setStyleSheet(f"background-color: {t['border']}; border: none;")
         self.or_label.setStyleSheet(
-            f'font-family: "{disp}", sans-serif; font-size: 13px; letter-spacing: 1.5px; '
+            f'font-family: "{disp}", sans-serif; font-size: 12px; letter-spacing: 1.5px; '
             f"color: {t['text_muted']}; background: transparent;"
         )
         self.bit_badge.setStyleSheet(
-            f'font-family: "{disp}", sans-serif; font-size: 12px; font-weight: 600; letter-spacing: 1px; '
+            f'font-family: "{disp}", sans-serif; font-size: 11.5px; font-weight: 600; letter-spacing: 1px; '
             f"color: {t['accent_title']}; background-color: {t['accent_soft']}; "
             f"border: 1px solid {t['accent_border']}; border-radius: 3px; padding: 3px 10px;"
         )
-        self.details_label.setStyleSheet(f"font-size: 13px; color: {t['text_secondary']}; background: transparent;")
+        self.details_label.setStyleSheet(f"font-size: 12.5px; color: {t['text_secondary']}; background: transparent;")
         if self._last_ver_valid is True:
             self.result_badge.setStyleSheet(f"color: {t['success']}; font-size: 14px; font-weight: 700; background: transparent;")
         elif self._last_ver_valid is False:

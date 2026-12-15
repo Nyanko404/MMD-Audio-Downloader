@@ -12,9 +12,57 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlparse, urlunparse
+
+from core.ytdlp_updater import activate_ytdlp_override, check_and_update_ytdlp
+
+SUPPORTED_PLATFORMS_SUMMARY = (
+    "YouTube", "X (Twitter)", "Facebook", "TikTok",
+    "Instagram", "Bilibili", "Niconico", "Twitch", "SoundCloud",
+)
+
+_DEFAULT_HTTP_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+}
+
+_MIRROR_HOST_REWRITES = {
+    "twitter.com": "x.com",
+    "www.twitter.com": "x.com",
+    "mobile.twitter.com": "x.com",
+    "vxtwitter.com": "x.com",
+    "www.vxtwitter.com": "x.com",
+    "fxtwitter.com": "x.com",
+    "www.fxtwitter.com": "x.com",
+    "fixvx.com": "x.com",
+    "fixupx.com": "x.com",
+    "m.facebook.com": "www.facebook.com",
+    "instagr.am": "www.instagram.com",
+}
+
+
+def normalize_media_url(url: str) -> str:
+    """Trim whitespace and rewrite common social share/embed mirrors for yt-dlp."""
+    cleaned = str(url or "").strip()
+    if not cleaned:
+        return ""
+    try:
+        parsed = urlparse(cleaned)
+        host = (parsed.hostname or "").lower()
+        if host in _MIRROR_HOST_REWRITES:
+            new_host = _MIRROR_HOST_REWRITES[host]
+            netloc = f"{new_host}:{parsed.port}" if parsed.port else new_host
+            return urlunparse(parsed._replace(netloc=netloc))
+    except Exception:
+        pass
+    return cleaned
+
 
 def _get_yt_dlp():
     """Lazy-import yt_dlp on first use to keep application startup instant."""
+    activate_ytdlp_override()
     import yt_dlp
     return yt_dlp
 
@@ -56,8 +104,14 @@ def translate_download_error(err: Exception) -> str:
     """Translate raw yt-dlp/FFmpeg/network errors into user-friendly Traditional Chinese."""
     raw = str(err)
 
-    if "Sign in to confirm you’re not a bot" in raw or "bot" in raw.lower():
+    if "Sign in to confirm you’re not a bot" in raw or "not a bot" in raw.lower():
         return "此平台暫時觸發機器人驗證機制，請稍候重試或更新 yt-dlp。"
+    if "HTTP Error 429" in raw or "Too Many Requests" in raw or "rate-limit" in raw.lower():
+        return "請求過於頻繁（HTTP 429 限流），請稍候數分鐘後重試。"
+    if "login required" in raw.lower() or "log in" in raw.lower() or "cookies" in raw.lower():
+        return "此平台內容需要登入授權或 Cookies 才能存取，請確認該影片為公開狀態或更新 yt-dlp。"
+    if "age-restricted" in raw.lower() or "nsfw" in raw.lower() or "inappropriate" in raw.lower():
+        return "此內容受年齡或敏感內容限制，無法直接公開擷取。"
     if "Private video" in raw or "This video is private" in raw:
         return "此影片為私人影片或需要授權存取，無法公開下載。"
     if "Video unavailable" in raw or "not available" in raw:
@@ -93,6 +147,7 @@ class DownloaderEngine:
         Parse media information for a single URL or playlist without downloading.
         Returns a list of ParsedMediaItem (1 item for single media, multiple for playlists).
         """
+        url = normalize_media_url(url)
         ydl_opts = {
             "quiet": True,
             "no_warnings": True,
@@ -100,6 +155,10 @@ class DownloaderEngine:
             "skip_download": True,
             "ffmpeg_location": self.ffmpeg_engine.ffmpeg_path,
             "enable_file_urls": True,
+            "geo_bypass": True,
+            "socket_timeout": 30,
+            "extractor_retries": 3,
+            "http_headers": dict(_DEFAULT_HTTP_HEADERS),
         }
 
         try:
@@ -250,6 +309,7 @@ class DownloaderEngine:
         - mode == "audio": Downloads and converts to WAV, MP3, FLAC, M4A, etc.
         - mode == "video": Downloads video+audio streams, merges with FFmpeg into MP4/MKV/WEBM, and validates audio+video presence.
         """
+        url = normalize_media_url(url)
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -311,7 +371,7 @@ class DownloaderEngine:
         # Temporary directory
         temp_dir = output_dir / ".tmp_downloads"
         temp_dir.mkdir(parents=True, exist_ok=True)
-        template = "%(title)s.%(id)s.%(ext)s"
+        template = "%(title).80s.%(id)s.%(ext)s"
 
         ydl_opts: Dict[str, Any] = {
             "outtmpl": str(temp_dir / template),
@@ -323,6 +383,16 @@ class DownloaderEngine:
             "enable_file_urls": True,
             "retries": 3,
             "fragment_retries": 3,
+            "extractor_retries": 3,
+            "file_access_retries": 3,
+            "concurrent_fragment_downloads": 8,
+            "http_chunk_size": 10 * 1024 * 1024,
+            "buffersize": 65536,
+            "continuedl": True,
+            "cachedir": False,
+            "geo_bypass": True,
+            "socket_timeout": 30,
+            "http_headers": dict(_DEFAULT_HTTP_HEADERS),
             "windowsfilenames": True,
             "noplaylist": True,
         }
@@ -362,11 +432,11 @@ class DownloaderEngine:
                     )
                 ydl_opts["merge_output_format"] = "mp4"
                 if (audio_codec or "").lower() == "copy":
-                    ydl_opts["postprocessor_args"] = {"merger": ["-c:v", "copy", "-c:a", "copy"]}
+                    ydl_opts["postprocessor_args"] = {"merger": ["-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart"]}
                 else:
                     br_map = {"best": "192k", "320k": "320k", "256k": "256k", "192k": "192k", "128k": "128k"}
                     aac_br = br_map.get((audio_quality or "best").lower(), "192k")
-                    ydl_opts["postprocessor_args"] = {"merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", aac_br]}
+                    ydl_opts["postprocessor_args"] = {"merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", aac_br, "-movflags", "+faststart"]}
 
             elif target_fmt_upper == "MKV":
                 if clean_res:
@@ -399,7 +469,7 @@ class DownloaderEngine:
                     raise RuntimeError("下載未能取得媒體資料。")
 
                 title = custom_filename or info.get("title", "media")
-                title_clean = sanitize_filename(title)
+                title_clean = sanitize_filename(title)[:100]
 
                 # Locate the downloaded / merged file:
                 raw_downloaded = None
@@ -696,41 +766,7 @@ class DownloaderEngine:
                 pass
 
     @staticmethod
-    def update_ytdlp() -> Tuple[bool, str]:
-        """Upgrade yt-dlp to latest version safely in dev and frozen environments."""
-        try:
-            import subprocess
-            creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-
-            # 1. If running as a frozen PyInstaller bundle
-            if getattr(sys, "frozen", False):
-                # Try system yt-dlp if installed in PATH
-                ytdlp_bin = shutil.which("yt-dlp")
-                if ytdlp_bin:
-                    proc = subprocess.run(
-                        [ytdlp_bin, "-U"],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        creationflags=creationflags,
-                        timeout=60
-                    )
-                    if proc.returncode == 0:
-                        return True, f"系統 yt-dlp 已更新：\n{proc.stdout.strip()}"
-
-                return True, "目前執行於獨立綠色發行版，核心解析模組已內建為穩定相容版本。\n若有平台規格變更，可直接下載最新版主程式或由系統安裝 yt-dlp。"
-
-            # 2. Standard Python environment
-            proc = subprocess.run(
-                [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                creationflags=creationflags,
-                timeout=60
-            )
-            if proc.returncode == 0:
-                return True, "yt-dlp 已成功更新至最新版本！"
-            return False, f"更新失敗: {proc.stderr}"
-        except Exception as e:
-            return False, f"更新錯誤: {str(e)}"
+    def update_ytdlp(force: bool = True) -> Tuple[bool, str]:
+        """Check PyPI and hot-update yt-dlp to the latest release in both dev and frozen builds."""
+        ok, _updated, _ver, msg = check_and_update_ytdlp(force=force, auto_install=True)
+        return ok, msg

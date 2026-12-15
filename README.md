@@ -1,4 +1,4 @@
-# MMD Audio Downloader — 多功能影音下載與轉換器 (v1.0.0 正式版)
+# MMD Audio Downloader — 多功能影音下載與轉換器 (v2.5.5 正式版)
 
 ![MMD Audio Downloader](assets/app_icon.png)
 
@@ -131,6 +131,13 @@ python build_exe.py
 ```
 dist/MMD_Audio_Downloader/MMD_Audio_Downloader.exe
 ```
+
+---
+
+## 👥 貢獻者 (Contributors)
+
+- **Nyanko404** — 專案作者、架構設計與主要開發
+- **Gemini (Google DeepMind / Antigravity)** — Material 3 Expressive UI 設計系統、1080p/2K/4K 向量縮放引擎、主流平台解析強化與 `yt-dlp` 自動熱更新模組協作開發
 
 ---
 

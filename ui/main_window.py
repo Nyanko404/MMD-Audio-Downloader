@@ -8,10 +8,10 @@ Main Window for MMD Audio Downloader.
 - Instant Light / Dark / System theme & 4-language i18n hot-reloading
 """
 
+import os
 import sys
 from pathlib import Path
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QEasingCurve, QParallelAnimationGroup, QPropertyAnimation, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -30,8 +30,6 @@ from core.config import ConfigManager
 from core.i18n import I18nManager, SUPPORTED_LANGUAGES, tr
 from core.task_manager import TaskManager
 from core.utils import get_app_dir
-from ui.m3.spring import Motion, SpringValue
-from ui.m3.widgets import M3Button, M3NavItem, NavIndicator
 from ui.components.animated_stack import AnimatedStackedWidget
 from ui.icons import get_icon, render_svg_pixmap
 from ui.theme import ThemeManager, get_display_font_family
@@ -53,22 +51,11 @@ NAV_KEYS = [
 ]
 
 
-class _RailFrame(QFrame):
-    """Navigation-rail container that reports resizes *after* its layout has been applied."""
-
-    resized = Signal()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.resized.emit()
-
-
 class MainWindow(QMainWindow):
-    """Main window: M3 top app bar + Navigation Rail (collapsed) / Expanded Rail + animated page stack."""
+    """Main application window with Nyanko Editorial aesthetic and collapsible sidebar."""
 
-    SIDEBAR_EXPANDED_WIDTH = 232   # M3 expanded navigation rail
-    SIDEBAR_COLLAPSED_WIDTH = 80   # M3 navigation rail
-    AUTO_COLLAPSE_BELOW = 700      # dp: below this window width the rail is always collapsed
+    SIDEBAR_EXPANDED_WIDTH = 216
+    SIDEBAR_COLLAPSED_WIDTH = 68
 
     def __init__(self, progress_callback=None):
         super().__init__()
@@ -80,14 +67,16 @@ class MainWindow(QMainWindow):
         self.i18n = I18nManager()
 
         self.setWindowTitle(tr("app.window_title"))
-        init_w, init_h = 1360, 840   # logical dp; Qt applies the density / OS scale
+        s = self.theme_mgr.ui_scale
+        init_w = int(round(1280 * s))
+        init_h = int(round(720 * s))
         screen = QApplication.primaryScreen()
         if screen is not None:
             avail = screen.availableGeometry()
             init_w = min(init_w, int(avail.width() * 0.92))
             init_h = min(init_h, int(avail.height() * 0.92))
         self.resize(init_w, init_h)
-        self.setMinimumSize(640, 560)
+        self.setMinimumSize(1024, 640)
 
         self._f11_shortcut = QShortcut(QKeySequence("F11"), self)
         self._f11_shortcut.activated.connect(self._toggle_fullscreen)
@@ -99,8 +88,7 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(icon_path)))
 
         self.is_sidebar_collapsed = getattr(cfg, "sidebar_collapsed", False)
-        self._sidebar_w = None
-        self._rail_collapsed = None
+        self._sidebar_anim = None
 
         self._setup_ui()
         self._report_startup_progress(92, "正在套用主題與版面...")
@@ -168,11 +156,9 @@ class MainWindow(QMainWindow):
 
         self.brand_sep = QLabel("/")
         header_layout.addWidget(self.brand_sep)
-        self.brand_sep.setVisible(False)
 
         self.brand_sub_label = QLabel(tr("app.brand_sub"))
         header_layout.addWidget(self.brand_sub_label)
-        self.brand_sub_label.setVisible(False)
 
         # Hidden reference label for navigation tracking & automated tests
         self.page_title_label = QLabel(tr(NAV_KEYS[0][0]))
@@ -189,8 +175,8 @@ class MainWindow(QMainWindow):
 
         self.lang_combo = QComboBox()
         self.lang_combo.setProperty("class", "lang_combo")
-        self.lang_combo.setFixedHeight(48)
-        self.lang_combo.setMinimumWidth(130)
+        self.lang_combo.setFixedHeight(34)
+        self.lang_combo.setMinimumWidth(112)
         self.lang_combo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lang_combo.setToolTip(tr("header.lang_tooltip"))
         for code, display_name in SUPPORTED_LANGUAGES:
@@ -202,7 +188,7 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self.lang_combo)
 
         # Quick Theme Switcher
-        self.quick_theme_btn = M3Button(tr("header.theme_light"))
+        self.quick_theme_btn = QPushButton(tr("header.theme_light"))
         self.quick_theme_btn.setProperty("class", "header_btn")
         self.quick_theme_btn.setFixedHeight(34)
         self.quick_theme_btn.setMinimumWidth(112)
@@ -213,7 +199,7 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self.quick_theme_btn)
 
         # Quick Settings Button
-        self.quick_settings_btn = M3Button(tr("header.settings_btn"))
+        self.quick_settings_btn = QPushButton(tr("header.settings_btn"))
         self.quick_settings_btn.setProperty("class", "header_btn")
         self.quick_settings_btn.setFixedHeight(34)
         self.quick_settings_btn.setMinimumWidth(94)
@@ -229,16 +215,16 @@ class MainWindow(QMainWindow):
         body_layout.setContentsMargins(0, 0, 0, 0)
         body_layout.setSpacing(0)
 
-        self.sidebar = _RailFrame()
+        self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(self.SIDEBAR_EXPANDED_WIDTH)
 
         self.sidebar_layout = QVBoxLayout(self.sidebar)
-        self.sidebar_layout.setContentsMargins(4, 16, 4, 14)
+        self.sidebar_layout.setContentsMargins(12, 16, 12, 14)
         self.sidebar_layout.setSpacing(6)
 
         # Sidebar Collapse Toggle
-        self.collapse_btn = M3Button(tr("sidebar.collapse"))
+        self.collapse_btn = QPushButton(tr("sidebar.collapse"))
         self.collapse_btn.setProperty("class", "sidebar_toggle")
         self.collapse_btn.setFixedHeight(34)
         self.collapse_btn.setIconSize(QSize(16, 16))
@@ -256,8 +242,11 @@ class MainWindow(QMainWindow):
 
         for idx, (nav_key, _icon_name) in enumerate(self.nav_items_data):
             label_text = tr(nav_key)
-            btn = M3NavItem(label_text)
-            btn.setIconSize(QSize(24, 24))
+            btn = QPushButton(f"  {label_text}")
+            btn.setCheckable(True)
+            btn.setFixedHeight(42)
+            btn.setIconSize(QSize(17, 17))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setProperty("class", "nav_button")
             btn.setToolTip(label_text)
 
@@ -280,7 +269,7 @@ class MainWindow(QMainWindow):
         footer_layout.setContentsMargins(6, 8, 6, 4)
         footer_layout.setSpacing(2)
 
-        self.footer_title = QLabel("MMD STUDIO · v2.0.0")
+        self.footer_title = QLabel("MMD STUDIO · v2.5.5")
         self.footer_sub = QLabel(tr("sidebar.footer_sub"))
 
         footer_layout.addWidget(self.footer_title)
@@ -327,6 +316,39 @@ class MainWindow(QMainWindow):
         self.compressor_view.output_dir_changed.connect(self._sync_all_output_dirs)
 
         self.task_manager.signals.task_completed.connect(self._on_task_finished)
+        self._ytdlp_auto_worker = None
+        if getattr(self.config_mgr.get(), "auto_update_ytdlp", True) and "PYTEST_CURRENT_TEST" not in os.environ:
+            QTimer.singleShot(3500, self._start_auto_ytdlp_update)
+
+    def _start_auto_ytdlp_update(self):
+        if getattr(self, "_is_closed", False):
+            return
+        from core.ytdlp_updater import check_and_update_ytdlp
+
+        class _AutoYtdlpWorker(QThread):
+            done = Signal(bool, bool, str, str)
+
+            def run(self):
+                ok, updated, ver, msg = check_and_update_ytdlp(force=False, auto_install=True)
+                self.done.emit(ok, updated, ver, msg)
+
+        self._ytdlp_auto_worker = _AutoYtdlpWorker(self)
+        self._ytdlp_auto_worker.done.connect(self._on_auto_ytdlp_update_done)
+        self._ytdlp_auto_worker.start()
+
+    def _on_auto_ytdlp_update_done(self, ok: bool, updated: bool, ver: str, msg: str):
+        if getattr(self, "_is_closed", False):
+            return
+        if ver:
+            self.settings_view.refresh_ytdlp_status(ver)
+        if ok and updated:
+            from ui.components.toast import ToastManager, ToastType
+            ToastManager.show_toast(
+                self,
+                title="yt-dlp",
+                message=msg,
+                toast_type=ToastType.SUCCESS,
+            )
 
     def _sync_all_output_dirs(self, folder: str):
         self.download_view.sync_output_dir(folder)
@@ -384,41 +406,52 @@ class MainWindow(QMainWindow):
             self.page_title_label.setText(tr(self.nav_items_data[idx][0]))
         self._refresh_nav_icons()
 
-    def _effective_collapsed(self) -> bool:
-        return bool(self.is_sidebar_collapsed or self.width() < self.AUTO_COLLAPSE_BELOW)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if hasattr(self, "app_title_label"):
-            self.app_title_label.setVisible(self.width() >= 1100)
-        if hasattr(self, "nav_buttons") and self._rail_collapsed is not None                 and self._effective_collapsed() != self._rail_collapsed:
-            self._apply_sidebar_state()
-
     def _apply_sidebar_state(self, animate: bool = False):
-        collapsed = self._effective_collapsed()
-        self._rail_collapsed = collapsed
-        target_w = self.SIDEBAR_COLLAPSED_WIDTH if collapsed else self.SIDEBAR_EXPANDED_WIDTH
+        collapsed = self.is_sidebar_collapsed
+        s = self.theme_mgr.ui_scale
+        target_w = int(round((self.SIDEBAR_COLLAPSED_WIDTH if collapsed else self.SIDEBAR_EXPANDED_WIDTH) * s))
+        nav_h = int(round(42 * s))
 
-        if self._sidebar_w is None:
-            self._sidebar_w = SpringValue(self.sidebar.width(), Motion.SPATIAL_DEFAULT, self)
-            self._sidebar_w.valueChanged.connect(lambda v: self.sidebar.setFixedWidth(max(1, int(round(v)))))
+        if self._sidebar_anim is not None:
+            try:
+                self._sidebar_anim.stop()
+            except RuntimeError:
+                pass
+            self._sidebar_anim = None
+
         if animate and self.isVisible():
-            self._sidebar_w.snap(self.sidebar.width())
-            self._sidebar_w.set_target(target_w)
+            start_w = self.sidebar.width()
+            spring_curve = QEasingCurve(QEasingCurve.Type.OutBack)
+            spring_curve.setOvershoot(0.45)
+            group = QParallelAnimationGroup(self)
+            for prop in (b"minimumWidth", b"maximumWidth"):
+                anim = QPropertyAnimation(self.sidebar, prop, group)
+                anim.setDuration(260)
+                anim.setStartValue(start_w)
+                anim.setEndValue(target_w)
+                anim.setEasingCurve(spring_curve)
+                group.addAnimation(anim)
+            self._sidebar_anim = group
+            group.start()
         else:
-            self._sidebar_w.snap(target_w)
+            self.sidebar.setFixedWidth(target_w)
 
-        self.collapse_btn.setText("" if collapsed else f"{tr('sidebar.collapse')}")
+        self.collapse_btn.setText("" if collapsed else f" {tr('sidebar.collapse')}")
         self.collapse_btn.setProperty("collapsed", collapsed)
+        self.collapse_btn.style().unpolish(self.collapse_btn)
+        self.collapse_btn.style().polish(self.collapse_btn)
         self.footer_widget.setVisible(not collapsed)
         self.footer_divider.setVisible(not collapsed)
 
         for idx, (nav_key, _) in enumerate(self.nav_items_data):
             label_text = tr(nav_key)
             btn = self.nav_buttons[idx]
-            btn.set_collapsed(collapsed)
-            btn.set_label(label_text)
+            btn.setFixedHeight(nav_h)
+            btn.setText("" if collapsed else f"  {label_text}")
             btn.setToolTip(label_text)
+            btn.setProperty("collapsed", collapsed)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
 
     def _toggle_sidebar(self):
         self.is_sidebar_collapsed = not self.is_sidebar_collapsed
@@ -439,7 +472,7 @@ class MainWindow(QMainWindow):
         for idx, (_, icon_name) in enumerate(self.nav_items_data):
             btn = self.nav_buttons[idx]
             col = t["accent_title"] if btn.isChecked() else t["text_secondary"]
-            btn.setIcon(get_icon(icon_name, col, 24))
+            btn.setIcon(get_icon(icon_name, col, 17))
 
     def _on_theme_updated(self, mode: str, accent: str):
         t = self.theme_mgr.tokens()
@@ -450,7 +483,7 @@ class MainWindow(QMainWindow):
 
         self.app_title_label.setStyleSheet(
             f'font-family: "{disp}", "Arial Narrow", sans-serif; '
-            f"font-size: 18px; font-weight: 700; letter-spacing: 0px; "
+            f"font-size: 20px; font-weight: 700; letter-spacing: 1.5px; "
             f"color: {t['text_primary']}; background: transparent;"
         )
         self.brand_sep.setStyleSheet(
@@ -458,7 +491,7 @@ class MainWindow(QMainWindow):
             f"color: {t['accent_title']}; background: transparent;"
         )
         self.brand_sub_label.setStyleSheet(
-            f"font-size: 13px; letter-spacing: 1px; color: {t['text_secondary']}; background: transparent;"
+            f"font-size: 12px; letter-spacing: 1px; color: {t['text_secondary']}; background: transparent;"
         )
 
         self._update_theme_btn_label()
@@ -467,11 +500,11 @@ class MainWindow(QMainWindow):
         self.collapse_btn.setIcon(get_icon("sidebar_left", t["text_secondary"], 16))
         self.footer_divider.setStyleSheet(f"background-color: {t['border']}; border: none;")
         self.footer_title.setStyleSheet(
-            f'font-family: "{disp}", sans-serif; font-size: 13px; font-weight: 600; '
+            f'font-family: "{disp}", sans-serif; font-size: 12px; font-weight: 600; '
             f"letter-spacing: 1.5px; color: {t['text_secondary']}; background: transparent;"
         )
         self.footer_sub.setStyleSheet(
-            f"font-size: 12px; color: {t['text_muted']}; background: transparent;"
+            f"font-size: 11px; color: {t['text_muted']}; background: transparent;"
         )
         self._refresh_nav_icons()
 
@@ -515,6 +548,9 @@ class MainWindow(QMainWindow):
                 self.i18n.language_changed.disconnect(self._on_language_changed)
             except (RuntimeError, TypeError):
                 pass
+        if getattr(self, "_ytdlp_auto_worker", None) and self._ytdlp_auto_worker.isRunning():
+            self._ytdlp_auto_worker.quit()
+            self._ytdlp_auto_worker.wait(800)
         self.converter_view.shutdown_workers()
         self.download_view.close()
         self.converter_view.close()

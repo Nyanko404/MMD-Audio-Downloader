@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
 
 from core.config import ConfigManager
 from core.i18n import I18nManager, tr
-from ui.m3.widgets import M3Button
 from ui.components.format_card_selector import ALL_FORMAT_KEYS
 from ui.icons import get_icon
 from ui.theme import ThemeManager
@@ -70,7 +69,7 @@ class FormatOptionsPanel(QWidget):
     def _make_combo(self, items: List[Tuple[str, Any]], default_index: int = 0) -> QComboBox:
         """Create a combo box from (i18n_key_or_literal, userData) pairs."""
         cb = QComboBox()
-        cb.setFixedHeight(48)
+        cb.setFixedHeight(35)
         for label_spec, data in items:
             cb.addItem(self._resolve_label(label_spec), data)
         if 0 <= default_index < cb.count():
@@ -125,6 +124,7 @@ class FormatOptionsPanel(QWidget):
             col_pair = (idx % 2) * 2
             lbl = QLabel(tr(label_key))
             lbl.setProperty("class", "field_label")
+            lbl.setFixedWidth(int(round(96 * self.theme_mgr.ui_scale)))
             self._field_labels.append((lbl, label_key))
             grid.addWidget(lbl, row, col_pair)
             grid.addWidget(widget, row, col_pair + 1)
@@ -455,14 +455,15 @@ class FormatOptionsPanel(QWidget):
 
             lbl_save = QLabel(tr("common.save_dir"))
             lbl_save.setProperty("class", "field_label")
+            lbl_save.setFixedWidth(int(round(96 * self.theme_mgr.ui_scale)))
             self._field_labels.append((lbl_save, "common.save_dir"))
 
             self.save_input = QLineEdit(self.config_mgr.get().output_dir)
             self.save_input.setReadOnly(True)
-            self.save_input.setFixedHeight(48)
+            self.save_input.setFixedHeight(35)
             self._save_inputs.append(self.save_input)
 
-            browse_btn = M3Button(tr("common.browse"))
+            browse_btn = QPushButton(tr("common.browse"))
             browse_btn.setFixedHeight(35)
             browse_btn.setMinimumWidth(100)
             browse_btn.setIconSize(QSize(14, 14))

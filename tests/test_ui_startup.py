@@ -47,23 +47,19 @@ def test_centered_page_container_16x9_margins():
     from ui.components.responsive_container import CenteredPageContainer
     from ui.theme import ThemeManager
 
-    container = CenteredPageContainer()
-    # M3 size classes: no fixed 1050px cap; margins by class; extra-large content may grow to 1760dp
+    container = CenteredPageContainer(max_width=1080, h_margin=32)
     container.resize(1920, 1080)
     container._apply_margins(1920)
-    wide = container.content_layout.contentsMargins()
-    assert wide.left() == wide.right() == (1920 - 1760) // 2
-    assert container.size_class == "extra-large"
+    margins_wide = container.content_layout.contentsMargins()
+    expected_side = max(32, (1920 - int(round(1080 * ThemeManager().ui_scale))) // 2)
+    assert margins_wide.left() == expected_side
+    assert margins_wide.right() == expected_side
 
-    container._apply_margins(1500)
-    assert container.content_layout.contentsMargins().left() == 32  # content fills the pane
-    assert container.size_class == "large"
-
+    container.resize(1024, 640)
     container._apply_margins(1024)
-    narrow = container.content_layout.contentsMargins()
-    assert narrow.left() == narrow.right() == 24
-    container._apply_margins(500)
-    assert container.content_layout.contentsMargins().left() == 16
+    margins_narrow = container.content_layout.contentsMargins()
+    assert margins_narrow.left() == 32
+    assert margins_narrow.right() == 32
     container.deleteLater()
 
 

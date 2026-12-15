@@ -572,7 +572,7 @@ class FFmpegEngine:
         """Build GPU encoder quality flags honoring dynamic CRF/CQ values."""
         cq = 23 if crf is None else max(0, min(51, int(crf)))
         if gpu_info.backend == "nvenc":
-            return ["-preset", "p4", "-tune", "hq", "-b:v", "0", "-cq", str(cq), "-pix_fmt", "yuv420p"]
+            return ["-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", str(cq), "-b:v", "0", "-spatial-aq", "1", "-pix_fmt", "yuv420p"]
         if gpu_info.backend == "qsv":
             return ["-preset", "veryfast", "-global_quality", str(cq)]
         if gpu_info.backend == "amf":
@@ -1175,104 +1175,164 @@ class FFmpegEngine:
                 preferred_audio_kbps=a_br,
             )
 
+        src_acodec = info.audio_stream.codec_name.lower() if (info and info.audio_stream) else ""
         if not info.has_audio:
+            safe_a_flags = ["-an"]
             a_flags = ["-an"]
-        elif ac == "copy":
-            a_flags = ["-c:a", "copy"]
-        elif ac == "opus" or container == "WEBM":
-            a_flags = ["-c:a", "libopus", "-b:a", f"{a_br}k"]
-        elif ac == "mp3":
-            a_flags = ["-c:a", "libmp3lame", "-b:a", f"{a_br}k"]
+        elif container == "WEBM":
+            safe_a_flags = ["-c:a", "libopus", "-b:a", f"{a_br}k"]
+            if ac == "copy" and src_acodec in ("opus", "vorbis"):
+                a_flags = ["-c:a", "copy"]
+            else:
+                a_flags = list(safe_a_flags)
         else:
-            a_flags = ["-c:a", "aac", "-b:a", f"{a_br}k"]
+            safe_a_flags = ["-c:a", "aac", "-b:a", f"{a_br}k"]
+            if ac == "copy":
+                a_flags = ["-c:a", "copy"]
+            elif ac == "opus":
+                a_flags = ["-c:a", "libopus", "-b:a", f"{a_br}k"]
+            elif ac == "mp3":
+                a_flags = ["-c:a", "libmp3lame", "-b:a", f"{a_br}k"]
+            else:
+                a_flags = list(safe_a_flags)
 
         faststart_flags = ["-movflags", "+faststart"] if container == "MP4" else []
         null_sink = "NUL" if sys.platform == "win32" else "/dev/null"
 
-        # 2-Pass Target Size encoding (reliable CPU 2-pass inside isolated temp working dir)
+        # 2-Pass Target Size encoding (try fast NVENC hardware multipass first, then multi-core CPU 2-pass, then single-pass ABR)
         if use_two_pass and v_br > 0:
-            with tempfile.TemporaryDirectory(prefix="mmd_2pass_") as pass_dir:
-                def _p1_cb(p: float, _msg: str):
-                    if progress_callback:
-                        progress_callback(round(p * 0.45, 1), tr("worker.pass_progress", p=1, pct=p))
+            gpu_multipass_ok = False
+            if vcodec_req in ("h264", "hevc", "av1"):
+                gpu_info = self.detect_gpu_acceleration()
+                if gpu_info.has_gpu and gpu_info.backend == "nvenc":
+                    enc = (
+                        gpu_info.hevc_encoder if vcodec_req == "hevc"
+                        else (gpu_info.av1_encoder if vcodec_req == "av1" else gpu_info.h264_encoder)
+                    )
+                    if enc:
+                        gpu_2p_cmd = [
+                            self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                            *v_filter_args, *fps_flags,
+                            "-c:v", enc, "-preset", "p4", "-tune", "hq", "-multipass", "fullres",
+                            "-rc", "vbr", "-b:v", f"{v_br}k",
+                            "-maxrate", f"{int(v_br * 1.5)}k", "-bufsize", f"{v_br * 2}k",
+                            "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
+                            str(temp_output.resolve()),
+                        ]
+                        try:
+                            self._run_ffmpeg_with_progress(
+                                gpu_2p_cmd, total_duration=total_duration,
+                                progress_callback=progress_callback, cancel_check=cancel_check,
+                            )
+                            gpu_multipass_ok = True
+                        except Exception:
+                            temp_output.unlink(missing_ok=True)
+                            if cancel_check and cancel_check():
+                                raise
 
-                def _p2_cb(p: float, _msg: str):
-                    if progress_callback:
-                        progress_callback(round(45.0 + p * 0.55, 1), tr("worker.pass_progress", p=2, pct=p))
+            if not gpu_multipass_ok:
+                try:
+                    with tempfile.TemporaryDirectory(prefix="mmd_2pass_") as pass_dir:
+                        def _p1_cb(p: float, _msg: str):
+                            if progress_callback:
+                                progress_callback(round(p * 0.45, 1), tr("worker.pass_progress", p=1, pct=p))
 
-                if vcodec_req == "hevc":
-                    # Relative stats filename inside cwd=pass_dir avoids Windows drive-letter ':' & CJK issues in x265
-                    p1_cmd = [
-                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
-                        *v_filter_args, *fps_flags,
-                        "-c:v", "libx265", "-preset", "fast", "-b:v", f"{v_br}k",
-                        "-x265-params", "pass=1:stats=x265_2pass.log",
-                        "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
-                    ]
-                    p2_cmd = [
-                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
-                        *v_filter_args, *fps_flags,
-                        "-c:v", "libx265", "-preset", "fast", "-b:v", f"{v_br}k",
-                        "-x265-params", "pass=2:stats=x265_2pass.log",
-                        "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
-                        str(temp_output.resolve()),
-                    ]
-                elif vcodec_req == "av1":
-                    p1_cmd = [
-                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
-                        *v_filter_args, *fps_flags,
-                        "-c:v", "libsvtav1", "-preset", "8", "-b:v", f"{v_br}k",
-                        "-pass", "1", "-passlogfile", "ffpass",
-                        "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
-                    ]
-                    p2_cmd = [
-                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
-                        *v_filter_args, *fps_flags,
-                        "-c:v", "libsvtav1", "-preset", "8", "-b:v", f"{v_br}k",
-                        "-pass", "2", "-passlogfile", "ffpass",
-                        "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
-                        str(temp_output.resolve()),
-                    ]
-                elif vcodec_req == "vp9" or container == "WEBM":
-                    p1_cmd = [
-                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
-                        *v_filter_args, *fps_flags,
-                        "-c:v", "libvpx-vp9", "-b:v", f"{v_br}k", "-pass", "1",
-                        "-passlogfile", "ffpass", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
-                        "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
-                    ]
-                    p2_cmd = [
-                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
-                        *v_filter_args, *fps_flags,
-                        "-c:v", "libvpx-vp9", "-b:v", f"{v_br}k", "-pass", "2",
-                        "-passlogfile", "ffpass", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
-                        "-pix_fmt", "yuv420p", *a_flags,
-                        str(temp_output.resolve()),
-                    ]
-                else:
-                    # H.264 / fallback 2-pass with libx264
-                    p1_cmd = [
-                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
-                        *v_filter_args, *fps_flags,
-                        "-c:v", "libx264", "-preset", "fast", "-b:v", f"{v_br}k",
-                        "-pass", "1", "-passlogfile", "ffpass",
-                        "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
-                    ]
-                    p2_cmd = [
-                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
-                        *v_filter_args, *fps_flags,
-                        "-c:v", "libx264", "-preset", "fast", "-b:v", f"{v_br}k",
-                        "-pass", "2", "-passlogfile", "ffpass",
-                        "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
-                        str(temp_output.resolve()),
-                    ]
+                        def _p2_cb(p: float, _msg: str):
+                            if progress_callback:
+                                progress_callback(round(45.0 + p * 0.55, 1), tr("worker.pass_progress", p=2, pct=p))
 
-                self._run_ffmpeg_with_progress(
-                    p1_cmd, total_duration=total_duration, progress_callback=_p1_cb, cancel_check=cancel_check, cwd=pass_dir
-                )
-                self._run_ffmpeg_with_progress(
-                    p2_cmd, total_duration=total_duration, progress_callback=_p2_cb, cancel_check=cancel_check, cwd=pass_dir
-                )
+                        if vcodec_req == "hevc":
+                            # Relative stats filename inside cwd=pass_dir avoids Windows drive-letter ':' & CJK issues in x265
+                            p1_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", "libx265", "-preset", "fast", "-b:v", f"{v_br}k",
+                                "-x265-params", "pass=1:stats=x265_2pass.log:no-slow-firstpass=1",
+                                "-threads", "0", "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
+                            ]
+                            p2_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", "libx265", "-preset", "fast", "-b:v", f"{v_br}k",
+                                "-x265-params", "pass=2:stats=x265_2pass.log",
+                                "-threads", "0", "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
+                                str(temp_output.resolve()),
+                            ]
+                        elif vcodec_req == "av1":
+                            p1_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", "libsvtav1", "-preset", "8", "-b:v", f"{v_br}k",
+                                "-pass", "1", "-passlogfile", "ffpass",
+                                "-threads", "0", "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
+                            ]
+                            p2_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", "libsvtav1", "-preset", "8", "-b:v", f"{v_br}k",
+                                "-pass", "2", "-passlogfile", "ffpass",
+                                "-threads", "0", "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
+                                str(temp_output.resolve()),
+                            ]
+                        elif vcodec_req == "vp9" or container == "WEBM":
+                            p1_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", "libvpx-vp9", "-b:v", f"{v_br}k", "-pass", "1",
+                                "-passlogfile", "ffpass", "-tile-columns", "2", "-row-mt", "1",
+                                "-deadline", "good", "-cpu-used", "4", "-threads", "0",
+                                "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
+                            ]
+                            p2_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", "libvpx-vp9", "-b:v", f"{v_br}k", "-pass", "2",
+                                "-passlogfile", "ffpass", "-tile-columns", "2", "-row-mt", "1",
+                                "-deadline", "good", "-cpu-used", "4", "-threads", "0",
+                                "-pix_fmt", "yuv420p", *a_flags,
+                                str(temp_output.resolve()),
+                            ]
+                        else:
+                            # H.264 / fallback 2-pass with libx264
+                            p1_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", "libx264", "-preset", "fast", "-b:v", f"{v_br}k",
+                                "-pass", "1", "-passlogfile", "ffpass",
+                                "-threads", "0", "-pix_fmt", "yuv420p", "-an", "-f", "null", null_sink,
+                            ]
+                            p2_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", "libx264", "-preset", "fast", "-b:v", f"{v_br}k",
+                                "-pass", "2", "-passlogfile", "ffpass",
+                                "-threads", "0", "-pix_fmt", "yuv420p", *a_flags, *faststart_flags,
+                                str(temp_output.resolve()),
+                            ]
+
+                        self._run_ffmpeg_with_progress(
+                            p1_cmd, total_duration=total_duration, progress_callback=_p1_cb, cancel_check=cancel_check, cwd=pass_dir
+                        )
+                        self._run_ffmpeg_with_progress(
+                            p2_cmd, total_duration=total_duration, progress_callback=_p2_cb, cancel_check=cancel_check, cwd=pass_dir
+                        )
+                except Exception:
+                    if cancel_check and cancel_check():
+                        raise
+                    temp_output.unlink(missing_ok=True)
+                    abr_enc = "libvpx-vp9" if container == "WEBM" else "libx264"
+                    abr_extra = ["-tile-columns", "2", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"] if container == "WEBM" else ["-preset", "veryfast"]
+                    abr_cmd = [
+                        self.ffmpeg_path, "-y", "-i", str(input_path.resolve()),
+                        *v_filter_args, *fps_flags,
+                        "-c:v", abr_enc, *abr_extra, "-b:v", f"{v_br}k",
+                        "-threads", "0", "-pix_fmt", "yuv420p",
+                        *safe_a_flags, *faststart_flags,
+                        str(temp_output.resolve()),
+                    ]
+                    self._run_ffmpeg_with_progress(
+                        abr_cmd, total_duration=total_duration, progress_callback=progress_callback, cancel_check=cancel_check
+                    )
         else:
             # Single-pass CRF, ABR, or CBR with GPU acceleration + CPU fallback
             crf_val = max(0, min(51, int(spec.crf)))
@@ -1292,16 +1352,19 @@ class FFmpegEngine:
                 if enc_codec == "av1":
                     return ["-preset", "8", "-crf", str(svt_crf)]
                 if enc_codec == "vp9":
-                    return ["-crf", str(vp9_crf), "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]
+                    return ["-crf", str(vp9_crf), "-b:v", "0", "-tile-columns", "2", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]
                 return ["-preset", "veryfast", "-crf", str(crf_val)]
 
             used_gpu = False
-            cmd = [self.ffmpeg_path, "-y", "-i", str(input_path), *v_filter_args, *fps_flags]
+            enc = ""
             if will_use_gpu and gpu_info:
                 enc = (
                     gpu_info.hevc_encoder if vcodec_req == "hevc"
                     else (gpu_info.av1_encoder if vcodec_req == "av1" else gpu_info.h264_encoder)
                 )
+
+            cmd = [self.ffmpeg_path, "-y", "-i", str(input_path), *v_filter_args, *fps_flags]
+            if will_use_gpu and gpu_info and enc:
                 rc_flags = _build_rate_flags(True, vcodec_req)
                 if spec.rate_control in ("abr", "cbr") and "-pix_fmt" not in rc_flags:
                     rc_flags.extend(["-pix_fmt", "yuv420p"])
@@ -1320,7 +1383,7 @@ class FFmpegEngine:
             try:
                 self._run_ffmpeg_with_progress(cmd, total_duration=total_duration, progress_callback=progress_callback, cancel_check=cancel_check)
             except Exception:
-                if used_gpu and not (cancel_check and cancel_check()):
+                if (used_gpu or ac == "copy") and not (cancel_check and cancel_check()):
                     temp_output.unlink(missing_ok=True)
                     cpu_enc = {"h264": "libx264", "hevc": "libx265", "av1": "libsvtav1", "vp9": "libvpx-vp9"}.get(vcodec_req, "libx264")
                     rc_flags = _build_rate_flags(False, vcodec_req)
@@ -1328,11 +1391,28 @@ class FFmpegEngine:
                         self.ffmpeg_path, "-y", "-i", str(input_path),
                         *v_filter_args, *fps_flags,
                         "-c:v", cpu_enc, *rc_flags, "-threads", "0", "-pix_fmt", "yuv420p",
-                        *a_flags, *faststart_flags, str(temp_output),
+                        *safe_a_flags, *faststart_flags, str(temp_output),
                     ]
-                    self._run_ffmpeg_with_progress(
-                        fallback_cmd, total_duration=total_duration, progress_callback=progress_callback, cancel_check=cancel_check
-                    )
+                    try:
+                        self._run_ffmpeg_with_progress(
+                            fallback_cmd, total_duration=total_duration, progress_callback=progress_callback, cancel_check=cancel_check
+                        )
+                    except Exception:
+                        if vcodec_req in ("hevc", "av1") and not (cancel_check and cancel_check()):
+                            temp_output.unlink(missing_ok=True)
+                            last_enc = "libvpx-vp9" if container == "WEBM" else "libx264"
+                            last_rc = _build_rate_flags(False, "vp9" if container == "WEBM" else "h264")
+                            last_cmd = [
+                                self.ffmpeg_path, "-y", "-i", str(input_path),
+                                *v_filter_args, *fps_flags,
+                                "-c:v", last_enc, *last_rc, "-threads", "0", "-pix_fmt", "yuv420p",
+                                *safe_a_flags, *faststart_flags, str(temp_output),
+                            ]
+                            self._run_ffmpeg_with_progress(
+                                last_cmd, total_duration=total_duration, progress_callback=progress_callback, cancel_check=cancel_check
+                            )
+                        else:
+                            raise
                 else:
                     raise
 

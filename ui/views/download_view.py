@@ -30,7 +30,6 @@ from core.downloader_engine import DownloaderEngine, ParsedMediaItem
 from core.i18n import I18nManager, tr
 from core.task_manager import TaskItem, TaskManager, TaskStatus, TaskType
 from core.utils import format_bytes, format_speed, format_time
-from ui.m3.widgets import M3Button, M3ProgressBar
 from ui.components.format_card_selector import ALL_FORMAT_KEYS, FormatCardSelector
 from ui.components.format_options_panel import FormatOptionsPanel
 from ui.components.hero_banner import PageHeaderWidget
@@ -126,12 +125,12 @@ class DownloadView(QWidget):
 
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText(tr("dl.url_ph"))
-        self.url_input.setFixedHeight(48)
+        self.url_input.setFixedHeight(36)
         self.url_input.textChanged.connect(self._on_url_text_changed)
         self.url_input.returnPressed.connect(self._start_parse)
         input_bar.addWidget(self.url_input, 1)
 
-        self.paste_btn = M3Button(tr("dl.paste"))
+        self.paste_btn = QPushButton(tr("dl.paste"))
         self.paste_btn.setFixedHeight(36)
         self.paste_btn.setMinimumWidth(78)
         self.paste_btn.setIconSize(QSize(14, 14))
@@ -139,7 +138,7 @@ class DownloadView(QWidget):
         self.paste_btn.clicked.connect(self._paste_clipboard)
         input_bar.addWidget(self.paste_btn)
 
-        self.batch_toggle_btn = M3Button(tr("dl.batch_mode"))
+        self.batch_toggle_btn = QPushButton(tr("dl.batch_mode"))
         self.batch_toggle_btn.setProperty("class", "toggle_btn")
         self.batch_toggle_btn.setCheckable(True)
         self.batch_toggle_btn.setFixedHeight(36)
@@ -149,7 +148,7 @@ class DownloadView(QWidget):
         self.batch_toggle_btn.toggled.connect(self._toggle_batch_mode)
         input_bar.addWidget(self.batch_toggle_btn)
 
-        self.parse_btn = M3Button(tr("dl.parse"))
+        self.parse_btn = QPushButton(tr("dl.parse"))
         self.parse_btn.setProperty("class", "accent")
         self.parse_btn.setFixedHeight(36)
         self.parse_btn.setMinimumWidth(102)
@@ -162,7 +161,7 @@ class DownloadView(QWidget):
 
         self.batch_url_edit = QPlainTextEdit()
         self.batch_url_edit.setPlaceholderText(tr("dl.batch_ph"))
-        self.batch_url_edit.setFixedHeight(48)
+        self.batch_url_edit.setFixedHeight(88)
         self.batch_url_edit.setVisible(False)
         url_layout.addWidget(self.batch_url_edit)
 
@@ -227,7 +226,7 @@ class DownloadView(QWidget):
         dl_cta_row = QHBoxLayout()
         dl_cta_row.setContentsMargins(0, 2, 0, 0)
         dl_cta_row.addStretch(1)
-        self.download_btn = M3Button(tr("dl.btn_download", fmt="WAV"))
+        self.download_btn = QPushButton(tr("dl.btn_download", fmt="WAV"))
         self.download_btn.setProperty("class", "primary")
         self.download_btn.setFixedHeight(44)
         self.download_btn.setMinimumWidth(220)
@@ -280,7 +279,7 @@ class DownloadView(QWidget):
         stats_top.addWidget(self.active_pct_lbl)
         right_v.addLayout(stats_top)
 
-        self.active_progress_bar = M3ProgressBar()
+        self.active_progress_bar = QProgressBar()
         self.active_progress_bar.setRange(0, 100)
         self.active_progress_bar.setValue(0)
         self.active_progress_bar.setFixedHeight(6)
@@ -293,13 +292,13 @@ class DownloadView(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.active_tasks_btn = M3Button(tr("dl.queue_btn"))
+        self.active_tasks_btn = QPushButton(tr("dl.queue_btn"))
         self.active_tasks_btn.setFixedHeight(32)
         self.active_tasks_btn.setMinimumWidth(84)
         self.active_tasks_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.active_tasks_btn.clicked.connect(self.view_tasks_requested.emit)
 
-        self.active_cancel_btn = M3Button(tr("common.cancel"))
+        self.active_cancel_btn = QPushButton(tr("common.cancel"))
         self.active_cancel_btn.setProperty("class", "danger")
         self.active_cancel_btn.setFixedHeight(32)
         self.active_cancel_btn.setMinimumWidth(68)
@@ -364,15 +363,15 @@ class DownloadView(QWidget):
         self.active_cancel_btn.setIcon(get_icon("close", t["danger"], 13))
 
         self.preview_title.setStyleSheet(
-            f"font-size: 16px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
+            f"font-size: 15px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
         )
         self.preview_platform_tag.setStyleSheet(
-            f'font-family: "{disp}", sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 1px; '
+            f'font-family: "{disp}", sans-serif; font-size: 11.5px; font-weight: 700; letter-spacing: 1px; '
             f"background-color: {t['accent_soft']}; color: {t['accent_title']}; "
             f"border: 1px solid {t['accent_border']}; border-radius: 3px; padding: 2px 8px;"
         )
         self.active_title_lbl.setStyleSheet(
-            f"font-size: 14px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
+            f"font-size: 13.5px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
         )
         self.active_pct_lbl.setStyleSheet(
             f'font-family: "{disp}", sans-serif; font-size: 14px; font-weight: 700; '

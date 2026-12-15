@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.m3.widgets import M3Button
 from ui.icons import render_svg_pixmap
 from ui.theme import ThemeManager
 
@@ -75,7 +74,7 @@ class EmptyStateWidget(QFrame):
         self.action_btn = None
         if action_text and action_callback:
             layout.addSpacing(6)
-            self.action_btn = M3Button(action_text)
+            self.action_btn = QPushButton(action_text)
             self.action_btn.setProperty("class", "primary")
             self.action_btn.setMinimumHeight(38)
             self.action_btn.setMinimumWidth(156)
@@ -91,9 +90,9 @@ class EmptyStateWidget(QFrame):
             f"background-color: {t['accent_soft']}; border: 1px solid {t['accent_border']}; border-radius: 26px;"
         )
         self.title_lbl.setStyleSheet(
-            f"font-size: 16px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
+            f"font-size: 15px; font-weight: 700; color: {t['text_primary']}; background: transparent;"
         )
         if self.desc_lbl is not None:
             self.desc_lbl.setStyleSheet(
-                f"font-size: 14px; color: {t['text_secondary']}; background: transparent;"
+                f"font-size: 13px; color: {t['text_secondary']}; background: transparent;"
             )

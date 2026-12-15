@@ -42,6 +42,8 @@ class AppConfig:
     auto_open_folder: bool = False
     delete_intermediate_files: bool = True
     auto_retry_count: int = 2
+    auto_update_ytdlp: bool = True
+    ytdlp_last_checked: str = ""
     mmd_wav: MMDWavConfig = field(default_factory=MMDWavConfig)
 
     def to_dict(self) -> Dict[str, Any]:

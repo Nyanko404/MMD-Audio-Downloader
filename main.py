@@ -9,12 +9,14 @@ from pathlib import Path
 
 from core.config import ConfigManager
 from core.dpi_utils import configure_high_dpi_environment
+from core.ytdlp_updater import activate_ytdlp_override
 
 try:
     _ui_scale_pref = getattr(ConfigManager().get(), "ui_scale", "auto")
 except Exception:
     _ui_scale_pref = "auto"
 configure_high_dpi_environment(_ui_scale_pref)
+activate_ytdlp_override()
 
 # Set AppUserModelID for Windows 10/11 taskbar icon grouping
 if sys.platform == "win32":

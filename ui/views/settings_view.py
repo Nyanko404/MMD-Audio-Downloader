@@ -34,7 +34,6 @@ from core.config import ConfigManager
 from core.downloader_engine import DownloaderEngine
 from core.i18n import I18nManager, SUPPORTED_LANGUAGES, tr
 from core.task_manager import TaskManager
-from ui.m3.widgets import M3Button
 from ui.components.format_card_selector import ALL_FORMAT_KEYS
 from ui.components.hero_banner import HeroBannerWidget
 from ui.components.responsive_container import CenteredPageContainer
@@ -127,7 +126,7 @@ class SettingsView(QWidget):
     def _make_field_lbl(self, key: str, width: int = 104) -> QLabel:
         lbl = QLabel(tr(key))
         lbl.setProperty("class", "field_label")
-        lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        lbl.setFixedWidth(int(round(width * self.theme_mgr.ui_scale)))
         self._field_labels.append((lbl, key))
         return lbl
 
@@ -161,7 +160,7 @@ class SettingsView(QWidget):
         self._card1 = QFrame()
         self._card1.setProperty("class", "card")
         c1_layout = QVBoxLayout(self._card1)
-        c1_layout.setContentsMargins(16, 16, 16, 16)
+        c1_layout.setContentsMargins(20, 16, 20, 16)
         c1_layout.setSpacing(12)
         c1_layout.addLayout(self._make_card_header("folder", "set.card_dir"))
 
@@ -170,15 +169,15 @@ class SettingsView(QWidget):
         lbl_dir = self._make_field_lbl("set.lbl_dir", 104)
 
         self.out_dir_input = QLineEdit()
-        self.out_dir_input.setFixedHeight(48)
+        self.out_dir_input.setFixedHeight(36)
 
-        self.browse_dir_btn = M3Button(tr("common.browse"))
+        self.browse_dir_btn = QPushButton(tr("common.browse"))
         self.browse_dir_btn.setFixedHeight(36)
         self.browse_dir_btn.setMinimumWidth(104)
         self.browse_dir_btn.setIconSize(QSize(14, 14))
         self.browse_dir_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.open_dir_btn = M3Button(tr("common.open_folder"))
+        self.open_dir_btn = QPushButton(tr("common.open_folder"))
         self.open_dir_btn.setFixedHeight(36)
         self.open_dir_btn.setMinimumWidth(116)
         self.open_dir_btn.setIconSize(QSize(14, 14))
@@ -195,7 +194,7 @@ class SettingsView(QWidget):
         self._card2 = QFrame()
         self._card2.setProperty("class", "card")
         c2_layout = QVBoxLayout(self._card2)
-        c2_layout.setContentsMargins(16, 16, 16, 16)
+        c2_layout.setContentsMargins(20, 16, 20, 16)
         c2_layout.setSpacing(12)
         c2_layout.addLayout(self._make_card_header("palette", "set.card_appearance"))
 
@@ -207,22 +206,22 @@ class SettingsView(QWidget):
         grid2.addWidget(self._make_field_lbl("set.lbl_theme_mode", 104), 0, 0)
 
         self.theme_mode_combo = QComboBox()
-        self.theme_mode_combo.setFixedHeight(48)
-        self.theme_mode_combo.setMinimumWidth(160)
+        self.theme_mode_combo.setFixedHeight(36)
+        self.theme_mode_combo.setMinimumWidth(205)
         self.theme_mode_combo.addItem(tr("set.theme_dark"), "dark")
         self.theme_mode_combo.addItem(tr("set.theme_light"), "light")
         self.theme_mode_combo.addItem(tr("set.theme_system"), "system")
-        grid2.addWidget(self.theme_mode_combo, 0, 1, 1, 3)
+        grid2.addWidget(self.theme_mode_combo, 0, 1)
 
-        grid2.addWidget(self._make_field_lbl("set.lbl_lang", 104), 1, 0)
+        grid2.addWidget(self._make_field_lbl("set.lbl_lang", 74), 0, 2)
 
         self.lang_combo = QComboBox()
-        self.lang_combo.setFixedHeight(48)
+        self.lang_combo.setFixedHeight(36)
         for code, display_name in SUPPORTED_LANGUAGES:
             self.lang_combo.addItem(display_name, code)
-        grid2.addWidget(self.lang_combo, 1, 1, 1, 3)
+        grid2.addWidget(self.lang_combo, 0, 3)
 
-        grid2.addWidget(self._make_field_lbl("set.lbl_accent", 104), 2, 0, Qt.AlignmentFlag.AlignTop)
+        grid2.addWidget(self._make_field_lbl("set.lbl_accent", 104), 1, 0, Qt.AlignmentFlag.AlignTop)
 
         accent_grid = QGridLayout()
         accent_grid.setContentsMargins(0, 0, 0, 0)
@@ -230,25 +229,26 @@ class SettingsView(QWidget):
         accent_grid.setVerticalSpacing(8)
         self.accent_buttons = {}
         for idx, (name, hex_code) in enumerate(PRESET_ACCENTS.items()):
-            btn = M3Button(name, variant="segment", size="xs")
+            btn = QPushButton(name)
+            btn.setFixedHeight(32)
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda checked, h=hex_code: self._set_accent(h))
-            accent_grid.addWidget(btn, idx // 2, idx % 2)
+            accent_grid.addWidget(btn, idx // 3, idx % 3)
             self.accent_buttons[hex_code] = btn
 
-        self.custom_color_btn = M3Button(tr("set.custom_color"))
+        self.custom_color_btn = QPushButton(tr("set.custom_color"))
         self.custom_color_btn.setFixedHeight(32)
         self.custom_color_btn.setIconSize(QSize(14, 14))
         self.custom_color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.custom_color_btn.clicked.connect(self._pick_custom_color)
         custom_idx = len(PRESET_ACCENTS)
-        accent_grid.addWidget(self.custom_color_btn, custom_idx // 2, custom_idx % 2)
-        for col in range(2):
+        accent_grid.addWidget(self.custom_color_btn, custom_idx // 3, custom_idx % 3)
+        for col in range(3):
             accent_grid.setColumnStretch(col, 1)
-        grid2.addLayout(accent_grid, 2, 1, 1, 3)
+        grid2.addLayout(accent_grid, 1, 1, 1, 3)
 
-        grid2.addWidget(self._make_field_lbl("set.lbl_cur_accent", 104), 3, 0)
+        grid2.addWidget(self._make_field_lbl("set.lbl_cur_accent", 104), 2, 0)
 
         cur_box = QHBoxLayout()
         cur_box.setSpacing(10)
@@ -258,14 +258,15 @@ class SettingsView(QWidget):
         cur_box.addWidget(self.cur_color_preview)
         cur_box.addWidget(self.cur_color_hex)
         cur_box.addStretch(1)
-        grid2.addLayout(cur_box, 3, 1, 1, 3)
+        grid2.addLayout(cur_box, 2, 1, 1, 3)
 
         lbl_ui_scale = QLabel("介面縮放")
         lbl_ui_scale.setProperty("class", "field_label")
-        grid2.addWidget(lbl_ui_scale, 4, 0)
+        lbl_ui_scale.setFixedWidth(int(round(104 * self.theme_mgr.ui_scale)))
+        grid2.addWidget(lbl_ui_scale, 3, 0)
 
         self.ui_scale_combo = QComboBox()
-        self.ui_scale_combo.setFixedHeight(48)
+        self.ui_scale_combo.setFixedHeight(36)
         self.ui_scale_combo.addItem("自動 (1080p / 2K / 4K)", "auto")
         self.ui_scale_combo.addItem("100% (1080p 標準)", "1.0")
         self.ui_scale_combo.addItem("125% (2K 推薦)", "1.25")
@@ -273,7 +274,7 @@ class SettingsView(QWidget):
         self.ui_scale_combo.addItem("175% (4K 推薦)", "1.75")
         self.ui_scale_combo.addItem("200% (4K 大字)", "2.0")
         self.ui_scale_combo.currentIndexChanged.connect(self._on_ui_scale_changed)
-        grid2.addWidget(self.ui_scale_combo, 4, 1, 1, 3)
+        grid2.addWidget(self.ui_scale_combo, 3, 1, 1, 3)
 
         grid2.setColumnStretch(1, 3)
         grid2.setColumnStretch(3, 2)
@@ -284,7 +285,7 @@ class SettingsView(QWidget):
         self._card3 = QFrame()
         self._card3.setProperty("class", "card")
         c3_layout = QVBoxLayout(self._card3)
-        c3_layout.setContentsMargins(16, 16, 16, 16)
+        c3_layout.setContentsMargins(20, 16, 20, 16)
         c3_layout.setSpacing(12)
         c3_layout.addLayout(self._make_card_header("sliders", "set.card_queue"))
 
@@ -298,13 +299,13 @@ class SettingsView(QWidget):
         self.concurrency_spin = QSpinBox()
         self.concurrency_spin.setRange(1, 8)
         self.concurrency_spin.setValue(3)
-        self.concurrency_spin.setFixedHeight(48)
+        self.concurrency_spin.setFixedHeight(36)
         grid3.addWidget(self.concurrency_spin, 0, 1)
 
         grid3.addWidget(self._make_field_lbl("set.lbl_pref_fmt", 112), 0, 2)
 
         self.pref_fmt_combo = QComboBox()
-        self.pref_fmt_combo.setFixedHeight(48)
+        self.pref_fmt_combo.setFixedHeight(36)
         for fk in ALL_FORMAT_KEYS:
             label = f"{fk} (MMD)" if fk in ("WAV", "AVI") else fk
             self.pref_fmt_combo.addItem(label, fk)
@@ -317,7 +318,7 @@ class SettingsView(QWidget):
         grid3.addWidget(self.gpu_enable_check, 1, 1, 1, 3)
 
         self.gpu_backend_combo = QComboBox()
-        self.gpu_backend_combo.setFixedHeight(48)
+        self.gpu_backend_combo.setFixedHeight(36)
         self.gpu_backend_combo.setMinimumWidth(185)
         self.gpu_backend_combo.addItem(tr("set.gpu_auto"), "auto")
         self.gpu_backend_combo.addItem("NVIDIA NVENC", "nvenc")
@@ -335,7 +336,7 @@ class SettingsView(QWidget):
         self._card4 = QFrame()
         self._card4.setProperty("class", "card")
         c4_layout = QVBoxLayout(self._card4)
-        c4_layout.setContentsMargins(16, 16, 16, 16)
+        c4_layout.setContentsMargins(20, 16, 20, 16)
         c4_layout.setSpacing(12)
         c4_layout.addLayout(self._make_card_header("cpu", "set.card_engine"))
 
@@ -356,7 +357,7 @@ class SettingsView(QWidget):
         self.gpu_status_lbl.setWordWrap(True)
         grid4.addWidget(self.gpu_status_lbl, 1, 1)
 
-        self.gpu_retest_btn = M3Button(tr("set.retest_gpu"))
+        self.gpu_retest_btn = QPushButton(tr("set.retest_gpu"))
         self.gpu_retest_btn.setFixedHeight(32)
         self.gpu_retest_btn.setMinimumWidth(106)
         self.gpu_retest_btn.setIconSize(QSize(14, 14))
@@ -369,7 +370,7 @@ class SettingsView(QWidget):
         self.ytdlp_status_lbl.setWordWrap(True)
         grid4.addWidget(self.ytdlp_status_lbl, 2, 1)
 
-        self.update_ytdlp_btn = M3Button(tr("set.check_update"))
+        self.update_ytdlp_btn = QPushButton(tr("set.check_update"))
         self.update_ytdlp_btn.setFixedHeight(32)
         self.update_ytdlp_btn.setMinimumWidth(106)
         self.update_ytdlp_btn.setIconSize(QSize(14, 14))
@@ -384,7 +385,7 @@ class SettingsView(QWidget):
         self._card5 = QFrame()
         self._card5.setProperty("class", "card")
         c5_layout = QVBoxLayout(self._card5)
-        c5_layout.setContentsMargins(16, 16, 16, 16)
+        c5_layout.setContentsMargins(20, 16, 20, 16)
         c5_layout.setSpacing(8)
         c5_layout.addLayout(self._make_card_header("info", "set.card_about"))
 
@@ -398,7 +399,7 @@ class SettingsView(QWidget):
         save_row = QHBoxLayout()
         save_row.setContentsMargins(0, 4, 0, 0)
         save_row.addStretch(1)
-        self.save_btn = M3Button(tr("set.btn_save"))
+        self.save_btn = QPushButton(tr("set.btn_save"))
         self.save_btn.setProperty("class", "primary")
         self.save_btn.setFixedHeight(42)
         self.save_btn.setMinimumWidth(200)
@@ -495,7 +496,7 @@ class SettingsView(QWidget):
         self.gpu_backend_combo.setItemText(4, tr("set.gpu_cpu"))
         self.gpu_retest_btn.setText(tr("set.retest_gpu"))
         self.update_ytdlp_btn.setText(tr("set.check_update"))
-        self.ytdlp_status_lbl.setText(tr("set.ytdlp_ok"))
+        self.refresh_ytdlp_status(getattr(self, "_ytdlp_version", None))
         self.about_desc.setText(tr("set.about_desc"))
         self.save_btn.setText(tr("set.btn_save"))
         self._refresh_status_styles()
@@ -553,7 +554,7 @@ class SettingsView(QWidget):
                     border: {2 if is_active else 1}px solid {active_border};
                     border-radius: 4px;
                     padding: 4px 12px;
-                    font-size: 13px;
+                    font-size: 12px;
                 }}
                 QPushButton:hover {{
                     border: 2px solid {t['text_primary']};
@@ -638,6 +639,13 @@ class SettingsView(QWidget):
         else:
             StyledDialog.warning(self, tr("common.warning"), tr("set.dir_missing_msg", path=p))
 
+    def refresh_ytdlp_status(self, version: str | None = None):
+        if version:
+            self._ytdlp_version = version
+        ver = version or getattr(self, "_ytdlp_version", None)
+        base = tr("set.ytdlp_ok")
+        self.ytdlp_status_lbl.setText(f"{base} · v{ver}" if ver else base)
+
     def _trigger_ytdlp_update(self):
         self.update_ytdlp_btn.setEnabled(False)
         self.update_ytdlp_btn.setText(tr("set.checking"))
@@ -648,6 +656,12 @@ class SettingsView(QWidget):
     def _on_update_finished(self, success: bool, msg: str):
         self.update_ytdlp_btn.setEnabled(True)
         self.update_ytdlp_btn.setText(tr("set.check_update"))
+        if success:
+            try:
+                from core.ytdlp_updater import get_installed_ytdlp_version
+                self.refresh_ytdlp_status(get_installed_ytdlp_version())
+            except Exception:
+                pass
         ToastManager.show_toast(
             self,
             title="yt-dlp",

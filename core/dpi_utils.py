@@ -1,10 +1,7 @@
 """
 High-DPI & 1080p / 2K / 4K Display Scaling Utilities.
-
-Density is applied by Qt itself (QT_SCALE_FACTOR exported by configure_high_dpi_environment()
-before QApplication exists) so that all logical pixels scale uniformly and stay vector-crisp.
-Previously the computed factor was discarded and only a handful of QSS rules were multiplied,
-which left fixed sizes, inline styles, margins and icons at 1.0x on 2K/4K screens.
+Uses crisp vector typography & layout density scaling via ThemeManager.ui_scale
+instead of blurry bitmap stretching.
 """
 
 import ctypes
@@ -75,18 +72,8 @@ def resolve_ui_scale(ui_scale_pref: str = "auto") -> float:
 
 def configure_high_dpi_environment(ui_scale_pref: str = "auto") -> float:
     """
-    Prepare Qt high-DPI behaviour *before* QApplication is created and return the density factor.
-
-    - Per-monitor DPI awareness with PassThrough rounding (fractional OS scales such as 125%/150%
-      are used as-is; nothing is rounded to an integer, so there is no blur and no oversizing).
-    - The density factor (auto: 1080p ~1.0 / 2K ~1.25 / 4K ~1.75, already discounting the Windows
-      scale; or the user's manual choice) is applied through QT_SCALE_FACTOR.  Qt multiplies it with
-      the OS scale, so *every* logical pixel (fonts, fixed sizes, margins, QSS, SVG icons) scales
-      together and is rasterised at native resolution.  A user-defined QT_SCALE_FACTOR wins.
+    Enable native Qt High-DPI awareness without forcing blurry QT_SCALE_FACTOR zoom;
+    returns the resolved vector/layout density scale factor.
     """
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
-    os.environ.setdefault("QT_SCALE_FACTOR_ROUNDING_POLICY", "PassThrough")
-    scale = resolve_ui_scale(ui_scale_pref)
-    if "QT_SCALE_FACTOR" not in os.environ and abs(scale - 1.0) > 0.01:
-        os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"
-    return scale
+    return resolve_ui_scale(ui_scale_pref)

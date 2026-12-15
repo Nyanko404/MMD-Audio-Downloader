@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
 from core.ffmpeg_engine import FFmpegEngine
 from core.i18n import I18nManager, tr
 from core.utils import format_time
-from ui.m3.widgets import M3Button
 from ui.components.waveform_widget import WaveformWidget
 from ui.icons import get_icon, render_svg_pixmap
 from ui.theme import ThemeManager, get_display_font_family
@@ -94,7 +93,7 @@ class AudioPlayerWidget(QFrame):
         controls_layout = QHBoxLayout()
         controls_layout.setSpacing(10)
 
-        self.play_btn = M3Button(tr("player.play"))
+        self.play_btn = QPushButton(tr("player.play"))
         self.play_btn.setProperty("class", "primary")
         self.play_btn.setFixedHeight(34)
         self.play_btn.setMinimumWidth(88)
@@ -103,7 +102,7 @@ class AudioPlayerWidget(QFrame):
         self.play_btn.setToolTip(tr("player.play_tip"))
         self.play_btn.setEnabled(False)
 
-        self.stop_btn = M3Button(tr("player.stop"))
+        self.stop_btn = QPushButton(tr("player.stop"))
         self.stop_btn.setFixedHeight(34)
         self.stop_btn.setMinimumWidth(78)
         self.stop_btn.setIconSize(QSize(13, 13))
@@ -121,6 +120,8 @@ class AudioPlayerWidget(QFrame):
         controls_layout.addWidget(self.vol_icon, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.vol_label = QLabel(tr("player.volume"))
+        self.vol_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self._sync_vol_label_width()
         controls_layout.addWidget(self.vol_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.vol_slider = QSlider(Qt.Orientation.Horizontal)
@@ -149,17 +150,21 @@ class AudioPlayerWidget(QFrame):
         self.icon_lbl.setPixmap(render_svg_pixmap("waveform", t["accent_title"], 17))
         self.vol_icon.setPixmap(render_svg_pixmap("volume", t["text_secondary"], 15))
         self.title_label.setStyleSheet(
-            f"font-weight: 600; font-size: 14px; color: {t['text_primary']}; background: transparent;"
+            f"font-weight: 600; font-size: 13.5px; color: {t['text_primary']}; background: transparent;"
         )
         self.time_label.setStyleSheet(
             f'font-family: "{disp}", sans-serif; font-size: 14px; font-weight: 600; '
             f"letter-spacing: 1px; color: {t['text_secondary']}; background: transparent;"
         )
-        self.vol_label.setStyleSheet(f"color: {t['text_secondary']}; font-size: 13px; background: transparent;")
+        self.vol_label.setStyleSheet(f"color: {t['text_secondary']}; font-size: 12px; background: transparent;")
         self.vol_val_label.setStyleSheet(
-            f'font-family: "{disp}", sans-serif; font-size: 14px; color: {t["text_muted"]}; background: transparent;'
+            f'font-family: "{disp}", sans-serif; font-size: 13px; color: {t["text_muted"]}; background: transparent;'
         )
         self._refresh_playback_icons()
+        self._sync_vol_label_width()
+
+    def _sync_vol_label_width(self):
+        self.vol_label.setMinimumWidth(self.vol_label.fontMetrics().horizontalAdvance(self.vol_label.text()) + 6)
 
     def _refresh_playback_icons(self):
         t = self.theme_mgr.tokens()
@@ -182,6 +187,7 @@ class AudioPlayerWidget(QFrame):
         self.stop_btn.setText(tr("player.stop"))
         self.stop_btn.setToolTip(tr("player.stop_tip"))
         self.vol_label.setText(tr("player.volume"))
+        self._sync_vol_label_width()
 
     def load_audio(self, file_path: Path):
         """Load an audio file into the player and generate waveform peaks."""
@@ -197,6 +203,10 @@ class AudioPlayerWidget(QFrame):
         self.play_btn.setEnabled(True)
         self.stop_btn.setEnabled(True)
         self._refresh_playback_icons()
+        self._sync_vol_label_width()
+
+    def _sync_vol_label_width(self):
+        self.vol_label.setMinimumWidth(self.vol_label.fontMetrics().horizontalAdvance(self.vol_label.text()) + 6)
 
         self.player.setSource(QUrl.fromLocalFile(str(file_path)))
 
@@ -253,6 +263,10 @@ class AudioPlayerWidget(QFrame):
         else:
             self.play_btn.setText(tr("player.play"))
         self._refresh_playback_icons()
+        self._sync_vol_label_width()
+
+    def _sync_vol_label_width(self):
+        self.vol_label.setMinimumWidth(self.vol_label.fontMetrics().horizontalAdvance(self.vol_label.text()) + 6)
 
     def _on_waveform_seek(self, norm_pos: float):
         if self.player is None:

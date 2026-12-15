@@ -34,13 +34,13 @@ def test_theme_manager_modes_and_accents(qapp):
     tm.set_theme_mode("dark")
     assert tm.is_dark() is True
     qss_dark = tm.generate_stylesheet()
-    assert tm.tokens()["surface"] in qss_dark
+    assert "#141519" in qss_dark
 
     # Light mode
     tm.set_theme_mode("light")
     assert tm.is_dark() is False
     qss_light = tm.generate_stylesheet()
-    assert tm.tokens()["surface"] in qss_light
+    assert "#F5F6F9" in qss_light
 
     # Accent color presets
     for name, hex_code in PRESET_ACCENTS.items():
@@ -130,16 +130,16 @@ def test_main_window_sidebar_and_navigation(qapp):
     # Theme switching on MainWindow
     win.theme_mgr.set_theme_mode("dark")
     assert win.theme_mgr.is_dark() is True
-    assert win.theme_mgr.tokens()["surface"] in win.styleSheet()
+    assert "#141519" in win.styleSheet()
 
     win.theme_mgr.set_theme_mode("light")
     assert win.theme_mgr.is_dark() is False
-    assert win.theme_mgr.tokens()["surface"] in win.styleSheet()
+    assert "#F5F6F9" in win.styleSheet()
 
     # Reset back to dark
     win.theme_mgr.set_theme_mode("dark")
     assert win.theme_mgr.is_dark() is True
-    assert win.theme_mgr.tokens()["surface"] in win.styleSheet()
+    assert "#141519" in win.styleSheet()
 
     win.close()
 
