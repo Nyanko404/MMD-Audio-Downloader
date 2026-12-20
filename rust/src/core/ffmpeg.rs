@@ -1038,6 +1038,17 @@ pub fn find_binary(name: &str) -> String {
         name.to_string()
     };
 
+    // 1. Prefer user's locally installed binary on PATH
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let p = dir.join(&exe_name);
+            if p.is_file() {
+                return p.to_string_lossy().to_string();
+            }
+        }
+    }
+
+    // 2. Check managed & adjacent bin folders
     let mut candidates = vec![
         crate::core::config::local_data_dir().join("bin").join(&exe_name),
         PathBuf::from("bin").join(&exe_name),
@@ -1050,11 +1061,57 @@ pub fn find_binary(name: &str) -> String {
             candidates.push(dir.join("..").join("..").join("..").join("bin").join(&exe_name));
         }
     }
+
+    // 3. Common Windows package manager & manual install directories
+    #[cfg(windows)]
+    {
+        if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
+            let la = PathBuf::from(local_app);
+            candidates.push(la.join("Microsoft").join("WinGet").join("Links").join(&exe_name));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            let up = PathBuf::from(profile);
+            candidates.push(up.join("scoop").join("shims").join(&exe_name));
+            candidates.push(up.join("scoop").join("apps").join("ffmpeg").join("current").join("bin").join(&exe_name));
+        }
+        candidates.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin").join(&exe_name));
+        candidates.push(PathBuf::from(r"C:\ffmpeg\bin").join(&exe_name));
+        candidates.push(PathBuf::from(r"C:\Program Files\ffmpeg\bin").join(&exe_name));
+        candidates.push(PathBuf::from(r"C:\Program Files (x86)\ffmpeg\bin").join(&exe_name));
+    }
+
     for c in candidates {
         if c.is_file() {
             return c.to_string_lossy().to_string();
         }
     }
+
+    // 4. Shallow scan (2 levels) under WinGet Packages for *FFmpeg* installs
+    #[cfg(windows)]
+    if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
+        let pkgs = PathBuf::from(local_app).join("Microsoft").join("WinGet").join("Packages");
+        if let Ok(entries) = fs::read_dir(&pkgs) {
+            for e in entries.flatten() {
+                let name_lower = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if !name_lower.contains("ffmpeg") {
+                    continue;
+                }
+                let direct = e.path().join("bin").join(&exe_name);
+                if direct.is_file() {
+                    return direct.to_string_lossy().to_string();
+                }
+                if let Ok(subs) = fs::read_dir(e.path()) {
+                    for s in subs.flatten() {
+                        let nested = s.path().join("bin").join(&exe_name);
+                        if nested.is_file() {
+                            return nested.to_string_lossy().to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     exe_name
 }
 

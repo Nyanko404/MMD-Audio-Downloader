@@ -110,11 +110,24 @@ pub fn managed_ytdlp_path() -> PathBuf {
 }
 
 pub fn find_ytdlp_binary() -> String {
+    // 1. Managed copy downloaded by built-in updater takes priority
     let managed = managed_ytdlp_path();
     if managed.is_file() {
         return managed.to_string_lossy().to_string();
     }
     let name = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+
+    // 2. Auto-detect local install on PATH
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let p = dir.join(name);
+            if p.is_file() {
+                return p.to_string_lossy().to_string();
+            }
+        }
+    }
+
+    // 3. Adjacent & common Windows package manager paths
     let mut candidates = Vec::new();
     if let Ok(cur) = std::env::current_exe() {
         if let Some(dir) = cur.parent() {
@@ -125,6 +138,18 @@ pub fn find_ytdlp_binary() -> String {
     }
     candidates.push(PathBuf::from("bin").join(name));
     candidates.push(PathBuf::from("..").join("bin").join(name));
+    #[cfg(windows)]
+    {
+        if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
+            let la = PathBuf::from(local_app);
+            candidates.push(la.join("Microsoft").join("WinGet").join("Links").join(name));
+        }
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            let up = PathBuf::from(profile);
+            candidates.push(up.join("scoop").join("shims").join(name));
+        }
+        candidates.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin").join(name));
+    }
     for c in candidates {
         if c.is_file() {
             return c.to_string_lossy().to_string();

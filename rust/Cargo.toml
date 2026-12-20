@@ -18,7 +18,6 @@ open = "5"
 arboard = "3"
 rodio = { version = "0.20", default-features = false, features = ["wav", "symphonia-all"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-flate2 = "1"
 
 [build-dependencies]
 winresource = "0.1"

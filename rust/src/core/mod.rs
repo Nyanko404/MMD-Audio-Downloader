@@ -1,4 +1,3 @@
-pub mod bundled;
 pub mod compressor;
 pub mod config;
 pub mod downloader;

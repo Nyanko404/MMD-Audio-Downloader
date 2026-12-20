@@ -2121,7 +2121,6 @@ dependencies = [
  "chrono",
  "directories",
  "eframe",
- "flate2",
  "image",
  "open",
  "rfd",
