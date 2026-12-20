@@ -1,0 +1,318 @@
+use crate::core::compressor::{build_spec_from_slider, estimate_output_size};
+use crate::core::i18n::tr;
+use crate::core::url_utils::format_bytes;
+use crate::ui::app::{media_exts, MmdApp};
+use crate::ui::icons::paint_icon;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::{
+    render_card, render_hero, render_primary_btn, styled_slim_slider, styled_text_input,
+};
+use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, RichText, Stroke, Vec2};
+use std::path::PathBuf;
+
+pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
+    render_hero(
+        ui,
+        p,
+        "● 04 / MEDIA COMPRESSOR",
+        tr(app.lang, "comp.title"),
+        tr(app.lang, "comp.desc"),
+    );
+
+    let lang = app.lang;
+
+    // 1. File Select Card with Rose Pill Button matching original Python UI
+    let mut pick_comp = false;
+    render_card(ui, p, cw, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                    paint_icon(ui.painter(), "folder", ir.center(), 15.0, p.accent_title);
+                    let heading = if app.comp_file.is_empty() {
+                        tr(lang, "comp.drop_title").to_string()
+                    } else {
+                        PathBuf::from(&app.comp_file)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&app.comp_file)
+                            .to_string()
+                    };
+                    ui.label(RichText::new(heading).color(p.text_primary).strong().size(13.5));
+                });
+                let sub = if let Some(info) = &app.comp_info {
+                    info.summary()
+                } else {
+                    tr(lang, "comp.drop_sub").to_string()
+                };
+                ui.label(RichText::new(sub).color(p.text_muted).size(11.5));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if render_primary_btn(ui, p, tr(lang, "comp.pick"), 148.0) {
+                    pick_comp = true;
+                }
+            });
+        });
+    });
+
+    if pick_comp {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Media", media_exts())
+            .pick_file()
+        {
+            app.comp_info = app.task_mgr.ffmpeg.probe_media(&path).ok();
+            app.comp_file = path.to_string_lossy().to_string();
+        }
+    }
+
+    let has_video = app.comp_info.as_ref().map(|i| i.has_video).unwrap_or(true);
+    let active_spec = if app.comp_tab == 0 {
+        let mut s = build_spec_from_slider(app.comp_slider_pct, app.comp_preset.as_deref(), has_video);
+        if app.comp_use_target_size {
+            s.rate_control = "target_size".to_string();
+            s.target_size_mb = Some(app.comp_target_mb);
+            s.two_pass = true;
+        }
+        s
+    } else {
+        let mut s = app.comp_custom.clone();
+        if matches!(s.rate_control.as_str(), "abr" | "cbr") {
+            s.video_bitrate_kbps = Some(app.comp_custom_vbr);
+        }
+        s.fps = match app.comp_custom_fps_idx {
+            1 => Some(60.0),
+            2 => Some(30.0),
+            3 => Some(24.0),
+            _ => None,
+        };
+        s
+    };
+
+    // 2. Rose-bordered Real-Time Output Size Estimator Banner
+    ui.add_space(8.0);
+    Frame::new()
+        .fill(p.bg_card)
+        .stroke(Stroke::new(1.0_f32, p.accent))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::symmetric(18, 12))
+        .show(ui, |ui| {
+            ui.set_width((cw - 38.0).max(200.0));
+            ui.horizontal(|ui| {
+                let (ir, _) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::hover());
+                paint_icon(ui.painter(), "gauge", ir.center(), 17.0, p.accent_title);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(tr(lang, "comp.est_title")).color(p.text_primary).strong().size(13.0));
+                    if let Some(info) = &app.comp_info {
+                        let est = estimate_output_size(info, &active_spec);
+                        let col = if est.saved_pct >= 0.0 { p.success } else { p.warning };
+                        ui.label(
+                            RichText::new(format!(
+                                "{}  ->  {}   ({:+.1}%)",
+                                format_bytes(est.original_bytes),
+                                format_bytes(est.estimated_bytes),
+                                -est.saved_pct
+                            ))
+                            .color(col)
+                            .strong()
+                            .size(13.0),
+                        );
+                    } else {
+                        ui.label(RichText::new(tr(lang, "comp.est_empty")).color(p.text_muted).size(11.5));
+                    }
+                });
+            });
+        });
+
+    // 3. Mode Tabs (Smart Slider / Custom)
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        for (idx, key) in [(0, "comp.tab_smart"), (1, "comp.tab_custom")] {
+            let active = app.comp_tab == idx;
+            let btn = egui::Button::new(
+                RichText::new(tr(lang, key))
+                    .color(if active { Color32::WHITE } else { p.text_secondary })
+                    .strong()
+                    .size(12.5),
+            )
+            .fill(if active { p.accent } else { p.bg_card })
+            .stroke(Stroke::new(1.0_f32, if active { p.accent } else { p.border }))
+            .corner_radius(CornerRadius::same(10));
+            if ui.add_sized([180.0, 32.0], btn).clicked() {
+                app.comp_tab = idx;
+            }
+        }
+    });
+
+    ui.add_space(6.0);
+    render_card(ui, p, cw, |ui| {
+        if app.comp_tab == 0 {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr(lang, "comp.slider_lbl")).strong().size(13.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}%  ({} · CRF {} · {}k)",
+                            app.comp_slider_pct,
+                            active_spec.video_codec.to_uppercase(),
+                            active_spec.crf,
+                            active_spec.audio_bitrate_kbps
+                        ))
+                        .color(p.accent_title)
+                        .strong()
+                        .size(12.0),
+                    );
+                });
+            });
+            ui.add_space(4.0);
+            let inner = ui.available_width();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(tr(lang, "comp.slider_left")).color(p.text_muted).size(11.0));
+                let mut slider_f = app.comp_slider_pct as f32;
+                let sw = (inner - 230.0).max(120.0);
+                if styled_slim_slider(ui, p, &mut slider_f, 10.0..=90.0, sw) {
+                    app.comp_slider_pct = slider_f.round() as u32;
+                    app.comp_preset = None;
+                }
+                ui.label(RichText::new(tr(lang, "comp.slider_right")).color(p.text_muted).size(11.0));
+            });
+
+            ui.add_space(6.0);
+            let pw = ((ui.available_width() - 96.0 - 20.0) / 3.0).max(120.0);
+            ui.horizontal(|ui| {
+                ui.add_sized([88.0, 32.0], egui::Label::new(RichText::new(tr(lang, "comp.presets_lbl")).color(p.text_secondary)));
+                for (id, pct, key) in [
+                    ("light", 25u32, "comp.preset_light"),
+                    ("social", 50u32, "comp.preset_social"),
+                    ("extreme", 80u32, "comp.preset_extreme"),
+                ] {
+                    let is_sel = app.comp_preset.as_deref() == Some(id);
+                    let btn = egui::Button::new(
+                        RichText::new(tr(lang, key))
+                            .color(if is_sel { p.accent_title } else { p.text_primary })
+                            .size(11.5),
+                    )
+                    .fill(if is_sel { p.accent_soft } else { p.bg_input })
+                    .stroke(Stroke::new(if is_sel { 1.4_f32 } else { 1.0_f32 }, if is_sel { p.accent } else { p.border_strong }))
+                    .corner_radius(CornerRadius::same(16));
+                    if ui.add_sized([pw, 32.0], btn).clicked() {
+                        app.comp_slider_pct = pct;
+                        app.comp_preset = Some(id.to_string());
+                    }
+                }
+            });
+
+            ui.add_space(8.0);
+            ui.checkbox(&mut app.comp_use_target_size, tr(lang, "comp.target_chk"));
+            ui.horizontal(|ui| {
+                ui.add_sized([88.0, 28.0], egui::Label::new(RichText::new(tr(lang, "comp.target_lbl")).color(p.text_secondary)));
+                ui.add_enabled(
+                    app.comp_use_target_size,
+                    egui::DragValue::new(&mut app.comp_target_mb).range(0.5..=10000.0).suffix(" MB"),
+                );
+            });
+        } else {
+            let orig_lbl = tr(lang, "opt.original");
+            let fps_labels = [orig_lbl, "60 fps", "30 fps", "24 fps"];
+            egui::Grid::new("comp_custom_grid")
+                .num_columns(4)
+                .spacing([14.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new(tr(lang, "lbl.container")).color(p.text_secondary));
+                    egui::ComboBox::from_id_salt("cc_cont").width(150.0).selected_text(&app.comp_custom.container).show_ui(ui, |ui| {
+                        for c in ["MP4", "MKV", "WEBM"] {
+                            ui.selectable_value(&mut app.comp_custom.container, c.to_string(), c);
+                        }
+                    });
+                    ui.label(RichText::new(tr(lang, "lbl.video_codec")).color(p.text_secondary));
+                    egui::ComboBox::from_id_salt("cc_vc").width(150.0).selected_text(&app.comp_custom.video_codec).show_ui(ui, |ui| {
+                        for v in ["h264", "hevc", "av1"] {
+                            ui.selectable_value(&mut app.comp_custom.video_codec, v.to_string(), v);
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(RichText::new(tr(lang, "lbl.rate_control")).color(p.text_secondary));
+                    egui::ComboBox::from_id_salt("cc_rc").width(150.0).selected_text(&app.comp_custom.rate_control).show_ui(ui, |ui| {
+                        for rc in ["crf", "abr", "cbr"] {
+                            ui.selectable_value(&mut app.comp_custom.rate_control, rc.to_string(), rc);
+                        }
+                    });
+                    if app.comp_custom.rate_control == "crf" {
+                        ui.label(RichText::new(tr(lang, "lbl.crf")).color(p.text_secondary));
+                        ui.horizontal(|ui| {
+                            let mut cf = app.comp_custom.crf as f32;
+                            if styled_slim_slider(ui, p, &mut cf, 0.0..=51.0, 118.0) {
+                                app.comp_custom.crf = cf.round() as u32;
+                            }
+                            ui.label(RichText::new(format!("{}", app.comp_custom.crf)).color(p.text_secondary).size(11.5));
+                        });
+                    } else {
+                        ui.label(RichText::new(tr(lang, "lbl.bitrate")).color(p.text_secondary));
+                        ui.add(egui::DragValue::new(&mut app.comp_custom_vbr).range(100..=50000).suffix(" kbps"));
+                    }
+                    ui.end_row();
+
+                    ui.label(RichText::new(tr(lang, "lbl.resolution")).color(p.text_secondary));
+                    let res_lbl = if app.comp_custom.resolution == "original" { orig_lbl } else { app.comp_custom.resolution.as_str() };
+                    egui::ComboBox::from_id_salt("cc_res").width(150.0).selected_text(res_lbl).show_ui(ui, |ui| {
+                        for r in ["original", "2160", "1440", "1080", "720", "480"] {
+                            let lbl = if r == "original" { orig_lbl } else { r };
+                            ui.selectable_value(&mut app.comp_custom.resolution, r.to_string(), lbl);
+                        }
+                    });
+                    ui.label(RichText::new(tr(lang, "lbl.fps")).color(p.text_secondary));
+                    egui::ComboBox::from_id_salt("cc_fps").width(150.0).selected_text(fps_labels[app.comp_custom_fps_idx]).show_ui(ui, |ui| {
+                        for (i, l) in fps_labels.iter().enumerate() {
+                            ui.selectable_value(&mut app.comp_custom_fps_idx, i, *l);
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(RichText::new(tr(lang, "lbl.audio_codec")).color(p.text_secondary));
+                    egui::ComboBox::from_id_salt("cc_ac").width(150.0).selected_text(&app.comp_custom.audio_codec).show_ui(ui, |ui| {
+                        for a in ["aac", "opus", "mp3", "copy"] {
+                            ui.selectable_value(&mut app.comp_custom.audio_codec, a.to_string(), a);
+                        }
+                    });
+                    ui.label(RichText::new(tr(lang, "lbl.audio_bitrate")).color(p.text_secondary));
+                    egui::ComboBox::from_id_salt("cc_abr").width(150.0).selected_text(format!("{} kbps", app.comp_custom.audio_bitrate_kbps)).show_ui(ui, |ui| {
+                        for b in [64u32, 96, 128, 192, 256, 320] {
+                            ui.selectable_value(&mut app.comp_custom.audio_bitrate_kbps, b, format!("{b} kbps"));
+                        }
+                    });
+                    ui.end_row();
+                });
+        }
+    });
+
+    // 4. Output Directory Card + Full-Width Primary CTA
+    ui.add_space(8.0);
+    render_card(ui, p, cw, |ui| {
+        let inner = ui.available_width();
+        ui.horizontal(|ui| {
+            ui.add_sized([76.0, 36.0], egui::Label::new(RichText::new(tr(lang, "common.save_dir")).color(p.text_secondary)));
+            styled_text_input(ui, p, &mut app.cfg.output_dir, "", (inner - 194.0).max(160.0));
+            if ui.add_sized([102.0, 36.0], egui::Button::new(tr(lang, "common.browse_dir"))).clicked() {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    app.cfg.output_dir = dir.to_string_lossy().to_string();
+                }
+            }
+        });
+    });
+
+    ui.add_space(8.0);
+    if render_primary_btn(ui, p, tr(lang, "comp.cta"), cw) {
+        if app.comp_file.trim().is_empty() {
+            app.show_toast(tr(lang, "toast.need_file"), p.warning);
+        } else {
+            app.task_mgr.submit_compress(
+                PathBuf::from(app.comp_file.trim()),
+                PathBuf::from(&app.cfg.output_dir),
+                active_spec,
+                app.cfg.use_gpu_acceleration,
+                app.cfg.gpu_backend.clone(),
+            );
+            app.show_toast(tr(lang, "toast.comp_queued"), p.success);
+        }
+    }
+}

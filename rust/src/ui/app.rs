@@ -1,0 +1,622 @@
+use crate::core::compressor::CompressionSpec;
+use crate::core::config::{load_config, save_config, AppConfig};
+use crate::core::downloader::{self, ParsedMediaInfo};
+use crate::core::ffmpeg::{GpuInfo, MediaInfo};
+use crate::core::i18n::{tr, Lang};
+use crate::core::task_manager::{TaskItem, TaskManager, TaskStatus};
+use crate::core::wav_analyzer::extract_wav_peaks_pure_rust;
+use crate::ui::audio_player::AudioPreviewPlayer;
+use crate::ui::icons::paint_icon;
+use crate::ui::theme::{self, apply_visuals, display_font, load_cjk_fonts, resolve_is_dark};
+use crate::ui::views;
+use crate::ui::widgets::nav_button;
+use eframe::egui::{
+    self, Align, Color32, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2,
+};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+const MEDIA_EXTS: &[&str] = &[
+    "mp3", "mp4", "wav", "flac", "m4a", "mkv", "webm", "ogg", "aac", "mov", "avi", "gif", "opus",
+];
+
+pub fn media_exts() -> &'static [&'static str] {
+    MEDIA_EXTS
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveView {
+    MmdWav,
+    Download,
+    Converter,
+    Compressor,
+    Tasks,
+    Settings,
+}
+
+#[derive(Debug, Clone)]
+pub struct ToastMsg {
+    text: String,
+    color: Color32,
+    ttl: f32,
+}
+
+pub struct MmdApp {
+    pub cfg: AppConfig,
+    pub lang: Lang,
+    pub view: ActiveView,
+    pub task_mgr: TaskManager,
+    pub audio_player: AudioPreviewPlayer,
+
+    // Async slots
+    pub ytdlp_status: Arc<Mutex<(String, Option<String>)>>,
+    pub gpu_info: Arc<Mutex<Option<GpuInfo>>>,
+    pub ffmpeg_ok: Arc<Mutex<Option<bool>>>,
+    pub parse_result: Arc<Mutex<Option<Result<ParsedMediaInfo, String>>>>,
+    toast: Option<ToastMsg>,
+    pub detail_task: Option<TaskItem>,
+
+    // View 01: MMD WAV
+    pub mmd_url: String,
+    pub mmd_file: String,
+    pub mmd_sr: u32,
+    pub mmd_ch: u32,
+    pub mmd_gain: f32,
+    pub mmd_trim_start: String,
+    pub mmd_trim_end: String,
+    pub mmd_remove_silence: bool,
+    pub mmd_normalize: bool,
+    pub mmd_show_adv: bool,
+    pub mmd_peaks: Vec<f32>,
+    pub mmd_loaded_name: String,
+    pub mmd_last_result: Option<(PathBuf, String, bool)>,
+
+    // View 02: Download
+    pub dl_url: String,
+    pub dl_batch_mode: bool,
+    pub dl_batch_urls: String,
+    pub dl_format: String,
+    pub dl_res: String,
+    pub dl_quality: String,
+    pub dl_vcodec: String,
+    pub dl_acodec: String,
+    pub dl_export_wav: bool,
+    pub dl_parsed: Option<ParsedMediaInfo>,
+    pub dl_parsing: bool,
+
+    // View 03: Converter
+    pub conv_files: Vec<PathBuf>,
+    pub conv_format: String,
+    pub conv_res: String,
+    pub conv_quality: String,
+    pub conv_vcodec: String,
+    pub conv_acodec: String,
+    pub conv_export_wav: bool,
+
+    // View 04: Compressor
+    pub comp_file: String,
+    pub comp_info: Option<MediaInfo>,
+    pub comp_tab: usize,
+    pub comp_slider_pct: u32,
+    pub comp_preset: Option<String>,
+    pub comp_use_target_size: bool,
+    pub comp_target_mb: f64,
+    pub comp_custom: CompressionSpec,
+    pub comp_custom_vbr: u32,
+    pub comp_custom_fps_idx: usize,
+
+    // View 05: Tasks
+    pub task_filter: usize,
+
+    // Zoom & style cache
+    last_scale_pref: String,
+    auto_zoom_resolved: bool,
+    styles_applied_key: String,
+    last_dark_titlebar: Option<bool>,
+    brand_tex: Option<egui::TextureHandle>,
+}
+
+impl MmdApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        load_cjk_fonts(&cc.egui_ctx);
+        let cfg = load_config();
+        let init_dark = resolve_is_dark(&cfg.theme_mode);
+        cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if init_dark {
+            egui::SystemTheme::Dark
+        } else {
+            egui::SystemTheme::Light
+        }));
+        let lang = Lang::from_code(&cfg.language);
+        let task_mgr = TaskManager::new(cfg.max_concurrent_tasks);
+
+        let ytdlp_status = Arc::new(Mutex::new((String::new(), None)));
+        let gpu_info = Arc::new(Mutex::new(None));
+        let ffmpeg_ok = Arc::new(Mutex::new(None));
+
+        // Background hardware probe
+        {
+            let ff = task_mgr.ffmpeg.clone();
+            let g_slot = gpu_info.clone();
+            let f_slot = ffmpeg_ok.clone();
+            let use_gpu = cfg.use_gpu_acceleration;
+            let backend = cfg.gpu_backend.clone();
+            thread::spawn(move || {
+                let ok = ff.is_available();
+                if let Ok(mut g) = f_slot.lock() {
+                    *g = Some(ok);
+                }
+                let info = ff.detect_gpu_acceleration(use_gpu, &backend);
+                if let Ok(mut g) = g_slot.lock() {
+                    *g = Some(info);
+                }
+            });
+        }
+
+        // Background yt-dlp version check (and auto-update when enabled)
+        {
+            let y_slot = ytdlp_status.clone();
+            let ch = cfg.ytdlp_channel.clone();
+            let auto_upd = cfg.auto_update_ytdlp;
+            thread::spawn(move || {
+                if auto_upd {
+                    let (_ok, _updated, ver, msg) = downloader::check_and_update_ytdlp(false, &ch);
+                    if let Ok(mut s) = y_slot.lock() {
+                        *s = (msg, if ver.is_empty() { None } else { Some(ver) });
+                    }
+                } else {
+                    let ver = downloader::get_ytdlp_version().unwrap_or_default();
+                    if let Ok(mut s) = y_slot.lock() {
+                        *s = (String::new(), if ver.is_empty() { None } else { Some(ver) });
+                    }
+                }
+            });
+        }
+
+        // Load real brand PNG logo once into GPU texture
+        let brand_tex = image::load_from_memory(include_bytes!("../../../assets/app_icon.png"))
+            .ok()
+            .map(|img| {
+                let rgba = img.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                cc.egui_ctx
+                    .load_texture("brand_logo", color_img, egui::TextureOptions::LINEAR)
+            });
+
+        Self {
+            mmd_sr: cfg.mmd_wav.sample_rate,
+            mmd_ch: cfg.mmd_wav.channels,
+            mmd_gain: cfg.mmd_wav.volume_gain_db,
+            mmd_remove_silence: cfg.mmd_wav.remove_silence,
+            mmd_normalize: cfg.mmd_wav.normalize,
+            dl_format: cfg.preferred_format.clone(),
+            conv_format: cfg.preferred_format.clone(),
+            cfg,
+            lang,
+            view: ActiveView::MmdWav,
+            task_mgr,
+            audio_player: AudioPreviewPlayer::new(),
+            ytdlp_status,
+            gpu_info,
+            ffmpeg_ok,
+            parse_result: Arc::new(Mutex::new(None)),
+            toast: None,
+            detail_task: None,
+            mmd_url: String::new(),
+            mmd_file: String::new(),
+            mmd_trim_start: String::new(),
+            mmd_trim_end: String::new(),
+            mmd_show_adv: false,
+            mmd_peaks: Vec::new(),
+            mmd_loaded_name: String::new(),
+            mmd_last_result: None,
+            dl_url: String::new(),
+            dl_batch_mode: false,
+            dl_batch_urls: String::new(),
+            dl_res: "best".to_string(),
+            dl_quality: "best".to_string(),
+            dl_vcodec: "h264".to_string(),
+            dl_acodec: "aac".to_string(),
+            dl_export_wav: false,
+            dl_parsed: None,
+            dl_parsing: false,
+            conv_files: Vec::new(),
+            conv_res: "original".to_string(),
+            conv_quality: "best".to_string(),
+            conv_vcodec: "h264".to_string(),
+            conv_acodec: "aac".to_string(),
+            conv_export_wav: false,
+            comp_file: String::new(),
+            comp_info: None,
+            comp_tab: 0,
+            comp_slider_pct: 50,
+            comp_preset: Some("social".to_string()),
+            comp_use_target_size: false,
+            comp_target_mb: 25.0,
+            comp_custom: CompressionSpec::default(),
+            comp_custom_vbr: 2500,
+            comp_custom_fps_idx: 0,
+            task_filter: 0,
+            last_scale_pref: String::new(),
+            auto_zoom_resolved: false,
+            styles_applied_key: String::new(),
+            last_dark_titlebar: None,
+            brand_tex,
+        }
+    }
+
+    pub fn show_toast(&mut self, text: impl Into<String>, color: Color32) {
+        self.toast = Some(ToastMsg {
+            text: text.into(),
+            color,
+            ttl: 3.5,
+        });
+    }
+
+    pub fn load_preview_audio(&mut self, path: &Path) {
+        self.mmd_peaks = extract_wav_peaks_pure_rust(path, 160);
+        let dur = self
+            .task_mgr
+            .ffmpeg
+            .probe_media(path)
+            .map(|i| i.duration)
+            .unwrap_or(0.0);
+        let _ = self.audio_player.load_file(path, dur);
+        self.mmd_loaded_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+    }
+
+    pub fn paste_clipboard() -> Option<String> {
+        arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok())
+    }
+
+    pub fn collect_media_in_folder(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                Self::collect_media_in_folder(&p, out);
+            } else if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
+                if MEDIA_EXTS.contains(&ext.to_ascii_lowercase().as_str()) && !out.contains(&p) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+
+    pub fn retest_gpu(&self) {
+        let ff = self.task_mgr.ffmpeg.clone();
+        let g_slot = self.gpu_info.clone();
+        let f_slot = self.ffmpeg_ok.clone();
+        let use_gpu = self.cfg.use_gpu_acceleration;
+        let backend = self.cfg.gpu_backend.clone();
+        if let Ok(mut g) = g_slot.lock() {
+            *g = None;
+        }
+        thread::spawn(move || {
+            let ok = ff.is_available();
+            if let Ok(mut f) = f_slot.lock() {
+                *f = Some(ok);
+            }
+            let info = ff.detect_gpu_acceleration(use_gpu, &backend);
+            if let Ok(mut g) = g_slot.lock() {
+                *g = Some(info);
+            }
+        });
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        if dropped.is_empty() {
+            return;
+        }
+        let paths: Vec<PathBuf> = dropped.into_iter().filter_map(|f| f.path).collect();
+        if paths.is_empty() {
+            return;
+        }
+        match self.view {
+            ActiveView::MmdWav => {
+                if let Some(p) = paths.first() {
+                    self.mmd_file = p.to_string_lossy().to_string();
+                    self.load_preview_audio(p);
+                }
+            }
+            ActiveView::Converter => {
+                for p in paths {
+                    if p.is_dir() {
+                        Self::collect_media_in_folder(&p, &mut self.conv_files);
+                    } else if !self.conv_files.contains(&p) {
+                        self.conv_files.push(p);
+                    }
+                }
+            }
+            ActiveView::Compressor => {
+                if let Some(p) = paths.first() {
+                    self.comp_file = p.to_string_lossy().to_string();
+                    self.comp_info = self.task_mgr.ffmpeg.probe_media(p).ok();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl eframe::App for MmdApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Apply zoom factor ONCE per preference change (zero oscillation!)
+        let pref_changed = self.last_scale_pref != self.cfg.ui_scale;
+        let need_auto = self.cfg.ui_scale == "auto" && !self.auto_zoom_resolved;
+        if pref_changed || need_auto {
+            if let Some(zoom) = theme::resolve_zoom_factor(&self.cfg.ui_scale, ctx) {
+                if (ctx.zoom_factor() - zoom).abs() > 0.001 {
+                    ctx.set_zoom_factor(zoom);
+                }
+                self.last_scale_pref = self.cfg.ui_scale.clone();
+                if self.cfg.ui_scale == "auto" {
+                    self.auto_zoom_resolved = true;
+                }
+            }
+        }
+
+        let dark = resolve_is_dark(&self.cfg.theme_mode);
+        if self.last_dark_titlebar != Some(dark) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if dark {
+                egui::SystemTheme::Dark
+            } else {
+                egui::SystemTheme::Light
+            }));
+            self.last_dark_titlebar = Some(dark);
+        }
+        let p = theme::palette(dark, &self.cfg.accent_color);
+        let style_key = format!("{dark}_{}", self.cfg.accent_color);
+        if self.styles_applied_key != style_key {
+            apply_visuals(ctx, &p, dark);
+            self.styles_applied_key = style_key;
+        }
+
+        self.handle_dropped_files(ctx);
+
+        // Auto-load newly finished MMD WAV verification result + audio preview
+        if let Some((wav_path, msg, valid)) = self.task_mgr.take_latest_mmd_result() {
+            self.mmd_last_result = Some((wav_path.clone(), msg, valid));
+            self.load_preview_audio(&wav_path);
+            self.show_toast(tr(self.lang, "toast.mmd_ready"), if valid { p.success } else { p.warning });
+        }
+
+        // Periodic repaint when tasks run, parsing, or audio is playing
+        if self.task_mgr.snapshot().iter().any(|t| matches!(t.status, TaskStatus::Queued | TaskStatus::Running))
+            || self.dl_parsing
+            || self.audio_player.is_playing()
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
+
+        // Top Header Bar (matching original Python app)
+        egui::TopBottomPanel::top("header")
+            .exact_height(52.0)
+            .frame(
+                Frame::new()
+                    .fill(p.bg_sidebar)
+                    .stroke(Stroke::new(1.0_f32, p.border))
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let (br, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
+                    if let Some(tex) = &self.brand_tex {
+                        ui.painter().image(
+                            tex.id(),
+                            br,
+                            egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        paint_icon(ui.painter(), "brand", br.center(), 24.0, p.accent);
+                    }
+                    ui.label(
+                        RichText::new("MMD AUDIO DOWNLOADER")
+                            .font(display_font(17.0))
+                            .color(p.text_primary),
+                    );
+                    ui.label(RichText::new(format!("/  {}", tr(self.lang, "app.subtitle"))).color(p.text_muted).size(11.5));
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let pill_bg = if dark {
+                            Color32::from_rgb(0x20, 0x1E, 0x1D)
+                        } else {
+                            p.bg_card
+                        };
+                        let sb = ui.add(
+                            egui::Button::new(format!("   {}", tr(self.lang, "nav.settings")))
+                                .fill(pill_bg)
+                                .stroke(Stroke::new(1.0_f32, p.border_strong))
+                                .corner_radius(CornerRadius::same(18))
+                                .min_size(Vec2::new(88.0, 32.0)),
+                        );
+                        paint_icon(ui.painter(), "settings", Pos2::new(sb.rect.min.x + 14.0, sb.rect.center().y), 12.0, p.text_primary);
+                        if sb.clicked() {
+                            self.view = ActiveView::Settings;
+                        }
+
+                        let theme_lbl = match self.cfg.theme_mode.as_str() {
+                            "light" => tr(self.lang, "theme.light"),
+                            "system" => tr(self.lang, "theme.system"),
+                            _ => tr(self.lang, "theme.dark"),
+                        };
+                        let tb = ui.add(
+                            egui::Button::new(format!("   {theme_lbl}"))
+                                .fill(pill_bg)
+                                .stroke(Stroke::new(1.0_f32, p.border_strong))
+                                .corner_radius(CornerRadius::same(18))
+                                .min_size(Vec2::new(98.0, 32.0)),
+                        );
+                        paint_icon(ui.painter(), if dark { "moon" } else { "sun" }, Pos2::new(tb.rect.min.x + 14.0, tb.rect.center().y), 12.0, p.text_primary);
+                        if tb.clicked() {
+                            self.cfg.theme_mode = match self.cfg.theme_mode.as_str() {
+                                "dark" => "light",
+                                "light" => "system",
+                                _ => "dark",
+                            }
+                            .to_string();
+                            let _ = save_config(&self.cfg);
+                        }
+
+                        egui::ComboBox::from_id_salt("top_lang")
+                            .width(108.0)
+                            .selected_text(self.lang.label())
+                            .show_ui(ui, |ui| {
+                                for l in Lang::ALL {
+                                    if ui.selectable_value(&mut self.lang, l, l.label()).changed() {
+                                        self.cfg.language = l.code().to_string();
+                                        let _ = save_config(&self.cfg);
+                                    }
+                                }
+                            });
+                    });
+                });
+            });
+
+        // Left Collapsible Sidebar
+        let side_w = if self.cfg.sidebar_collapsed { 62.0 } else { 210.0 };
+        egui::SidePanel::left("sidebar")
+            .exact_width(side_w)
+            .frame(
+                Frame::new()
+                    .fill(p.bg_sidebar)
+                    .stroke(Stroke::new(1.0_f32, p.border))
+                    .inner_margin(egui::Margin::same(10)),
+            )
+            .show(ctx, |ui| {
+                if nav_button(ui, &p, "collapse", tr(self.lang, "nav.collapse"), false, self.cfg.sidebar_collapsed) {
+                    self.cfg.sidebar_collapsed = !self.cfg.sidebar_collapsed;
+                    let _ = save_config(&self.cfg);
+                }
+                ui.add_space(10.0);
+
+                let nav_items = [
+                    (ActiveView::MmdWav, "waveform", "nav.mmd"),
+                    (ActiveView::Download, "download", "nav.dl"),
+                    (ActiveView::Converter, "convert", "nav.conv"),
+                    (ActiveView::Compressor, "compress", "nav.comp"),
+                    (ActiveView::Tasks, "tasks", "nav.tasks"),
+                    (ActiveView::Settings, "settings", "nav.settings"),
+                ];
+                for (target, icon, key) in nav_items {
+                    if nav_button(ui, &p, icon, tr(self.lang, key), self.view == target, self.cfg.sidebar_collapsed) {
+                        self.view = target;
+                    }
+                    ui.add_space(4.0);
+                }
+
+                ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                    if !self.cfg.sidebar_collapsed {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("16-bit PCM WAV Engine").color(p.text_muted).size(10.5));
+                        ui.label(
+                            RichText::new("MMD STUDIO · v2.5.5")
+                                .font(display_font(12.5))
+                                .color(p.text_secondary),
+                        );
+                        ui.add_space(6.0);
+                        let (lr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
+                        ui.painter().line_segment(
+                            [Pos2::new(lr.min.x, lr.center().y), Pos2::new(lr.max.x, lr.center().y)],
+                            Stroke::new(1.0_f32, p.border),
+                        );
+                    }
+                });
+            });
+
+        // Main Centered Single-Column Content Area
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(p.bg_window).inner_margin(egui::Margin::same(24)))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let avail = ui.max_rect().width();
+                    let cw = avail.min(1040.0).max(400.0);
+                    let pad = ((avail - cw) * 0.5).max(0.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(pad);
+                        ui.vertical(|ui| {
+                            ui.set_width(cw);
+                            match self.view {
+                                ActiveView::MmdWav => views::mmd_wav::render(self, ui, &p, cw),
+                                ActiveView::Download => views::download::render(self, ui, &p, cw),
+                                ActiveView::Converter => views::converter::render(self, ui, &p, cw),
+                                ActiveView::Compressor => views::compressor::render(self, ui, &p, cw),
+                                ActiveView::Tasks => views::tasks::render(self, ui, &p, cw),
+                                ActiveView::Settings => views::settings::render(self, ui, &p, cw),
+                            }
+                        });
+                    });
+                });
+            });
+
+        // Task Detail Modal Dialog
+        if let Some(task) = self.detail_task.clone() {
+            let mut close_dlg = false;
+            egui::Window::new(format!("{} — {}", tr(self.lang, "tasks.detail"), task.title))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.set_width(480.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {}  |  {}: {}",
+                            tr(self.lang, "modal.type"),
+                            task.kind,
+                            tr(self.lang, "modal.format"),
+                            task.target_format
+                        ))
+                        .strong(),
+                    );
+                    ui.label(format!("{}: {}", tr(self.lang, "modal.source"), task.source));
+                    ui.label(format!("{}: {}", tr(self.lang, "modal.created"), task.created_at));
+                    if let Some(out) = &task.output_file {
+                        ui.label(format!("{}: {}", tr(self.lang, "modal.output"), out.display()));
+                    }
+                    ui.separator();
+                    ui.label(RichText::new(&task.message).color(p.text_secondary));
+                    ui.add_space(8.0);
+                    if ui.button(tr(self.lang, "common.close")).clicked() {
+                        close_dlg = true;
+                    }
+                });
+            if close_dlg {
+                self.detail_task = None;
+            }
+        }
+
+        // Floating Toast Notification
+        if let Some(toast) = &mut self.toast {
+            let dt = ctx.input(|i| i.unstable_dt).min(0.1);
+            toast.ttl -= dt;
+            let text = toast.text.clone();
+            let col = toast.color;
+            if toast.ttl > 0.0 {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                egui::Area::new(egui::Id::new("toast"))
+                    .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-20.0, -20.0))
+                    .show(ctx, |ui| {
+                        Frame::new()
+                            .fill(p.bg_card)
+                            .stroke(Stroke::new(1.5_f32, col))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(14, 10))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(text).color(p.text_primary).size(12.5));
+                            });
+                    });
+            } else {
+                self.toast = None;
+            }
+        }
+    }
+}
