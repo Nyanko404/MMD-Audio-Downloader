@@ -19,6 +19,8 @@ fn load_app_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
+    core::bundled::ensure_bundled_binaries();
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("MMD Audio Downloader — 多功能影音下載與轉換器")
         .with_inner_size([1280.0, 800.0])
