@@ -183,26 +183,27 @@ pub fn calculate_target_size_bitrates(
         );
     }
 
-    let total_kbps = (target_size_mb * 8192.0) / (duration_secs * 1.02);
+    let target_bytes = target_size_mb * 1024.0 * 1024.0;
+    // Windows displays MiB (1024^2) as "MB", while FFmpeg -b:v {n}k uses 1000 bits/s.
+    let total_kbps = (target_bytes * 8.0 * 0.975) / (duration_secs * 1000.0);
     if !has_video {
-        return (0, (total_kbps as u32).clamp(32, 320));
+        return (0, (total_kbps.round() as u32).clamp(32, 320));
     }
     if !has_audio {
-        return ((total_kbps as u32).max(100), 0);
+        return ((total_kbps.round() as u32).max(100), 0);
     }
 
+    // Reserve at least 75% of total budget for video when target size is tight
     let mut a_kbps = preferred_audio_kbps;
-    if total_kbps < (a_kbps * 4) as f64 {
-        a_kbps = if total_kbps >= 384.0 {
-            96
-        } else if total_kbps >= 200.0 {
-            64
-        } else {
-            ((total_kbps * 0.2) as u32).max(32)
-        };
+    let max_audio_budget = total_kbps * 0.25;
+    if (a_kbps as f64) > max_audio_budget {
+        a_kbps = [128u32, 96, 64, 32]
+            .into_iter()
+            .find(|&b| (b as f64) <= max_audio_budget)
+            .unwrap_or(32);
     }
 
-    let v_kbps = ((total_kbps - a_kbps as f64) as u32).max(100);
+    let v_kbps = (total_kbps - a_kbps as f64).round().max(100.0) as u32;
     (v_kbps, a_kbps)
 }
 
@@ -248,8 +249,7 @@ pub fn estimate_output_size(info: &MediaInfo, spec: &CompressionSpec) -> SizeEst
         } else {
             spec.audio_bitrate_kbps as f64
         };
-        let est_mb = (est_a * duration) / 8192.0 * 1.02;
-        let est_bytes = (est_mb * 1024.0 * 1024.0).max(1024.0) as u64;
+        let est_bytes = (((est_a * 1000.0 * duration) / 8.0) / 0.975).max(1024.0) as u64;
         let saved = orig_bytes as i64 - est_bytes as i64;
         return SizeEstimate {
             original_bytes: orig_bytes,
@@ -280,7 +280,7 @@ pub fn estimate_output_size(info: &MediaInfo, spec: &CompressionSpec) -> SizeEst
     } else if (spec.rate_control == "abr" || spec.rate_control == "cbr") && spec.video_bitrate_kbps.unwrap_or(0) > 0 {
         spec.video_bitrate_kbps.unwrap() as f64
     } else {
-        let orig_h = info.height.max(1080) as f64;
+        let orig_h = if info.height > 0 { info.height as f64 } else { 1080.0 };
         let orig_fps = if info.fps > 0.0 { info.fps } else { 30.0 };
         let res_ratio = if spec.resolution != "original" {
             if let Ok(th) = spec.resolution.parse::<f64>() {
@@ -294,8 +294,7 @@ pub fn estimate_output_size(info: &MediaInfo, spec: &CompressionSpec) -> SizeEst
         (orig_v_kbps * res_ratio * fps_ratio * codec_efficiency(&spec.video_codec) * crf_factor).max(50.0)
     };
 
-    let est_mb = ((est_v + est_a) * duration) / 8192.0 * 1.02;
-    let est_bytes = (est_mb * 1024.0 * 1024.0).max(1024.0) as u64;
+    let est_bytes = ((((est_v + est_a) * 1000.0 * duration) / 8.0) / 0.975).max(1024.0) as u64;
     let saved = orig_bytes as i64 - est_bytes as i64;
     SizeEstimate {
         original_bytes: orig_bytes,

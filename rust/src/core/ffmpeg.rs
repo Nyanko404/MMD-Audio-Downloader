@@ -266,6 +266,13 @@ impl FFmpegEngine {
                 match s.get("codec_type").and_then(|x| x.as_str()).unwrap_or("") {
                     "video" if !info.has_video => {
                         info.has_video = true;
+                        if info.duration <= 0.0 {
+                            info.duration = s
+                                .get("duration")
+                                .and_then(|x| x.as_str())
+                                .and_then(|d| d.parse::<f64>().ok())
+                                .unwrap_or(0.0);
+                        }
                         info.video_codec = s.get("codec_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         info.width = s.get("width").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
                         info.height = s.get("height").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
@@ -287,6 +294,13 @@ impl FFmpegEngine {
                     }
                     "audio" if !info.has_audio => {
                         info.has_audio = true;
+                        if info.duration <= 0.0 {
+                            info.duration = s
+                                .get("duration")
+                                .and_then(|x| x.as_str())
+                                .and_then(|d| d.parse::<f64>().ok())
+                                .unwrap_or(0.0);
+                        }
                         info.audio_codec = s.get("codec_name").and_then(|x| x.as_str()).unwrap_or("").to_string();
                         info.sample_rate = s
                             .get("sample_rate")
@@ -566,6 +580,82 @@ impl FFmpegEngine {
         Ok(output.to_path_buf())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn run_two_pass_cpu(
+        &self,
+        input: &Path,
+        tmp_out: &Path,
+        container: &str,
+        vf: &[String],
+        fps_opt: Option<f64>,
+        info: &MediaInfo,
+        v_br: u32,
+        safe_audio_args: &[String],
+        faststart: &[String],
+        cancel: &Arc<AtomicBool>,
+        on_progress: &dyn Fn(f32, &str),
+    ) -> Result<(), String> {
+        let job_id = FFMPEG_JOB_ID.fetch_add(1, Ordering::Relaxed);
+        let pass_dir = std::env::temp_dir().join(format!("mmd_2pass_{}_{}", std::process::id(), job_id));
+        let _ = fs::create_dir_all(&pass_dir);
+        let pass_log = pass_dir.join("passlog").to_string_lossy().to_string();
+        let null_sink = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+        let enc = if container == "WEBM" { "libvpx-vp9" } else { "libx264" };
+        let maxrate = ((v_br as f32) * 1.20).round() as u32;
+        let bufsize = v_br.saturating_mul(2);
+
+        let mut common_v = vec![
+            "-y".into(),
+            "-i".into(),
+            input.to_string_lossy().to_string(),
+            "-vf".into(),
+            vf.join(","),
+        ];
+        if let Some(fps) = fps_opt {
+            common_v.extend(["-r".into(), format!("{fps}")]);
+        }
+        common_v.extend([
+            "-c:v".into(), enc.into(),
+            "-preset".into(), "medium".into(),
+            "-b:v".into(), format!("{v_br}k"),
+            "-maxrate".into(), format!("{maxrate}k"),
+            "-bufsize".into(), format!("{bufsize}k"),
+            "-threads".into(), "0".into(),
+        ]);
+
+        let mut p1 = common_v.clone();
+        p1.extend([
+            "-pass".into(), "1".into(),
+            "-passlogfile".into(), pass_log.clone(),
+            "-an".into(),
+            "-f".into(), "null".into(),
+            null_sink.into(),
+        ]);
+        if let Err(e) = self.run_ffmpeg(&p1, info.duration, cancel, &|p, _| {
+            on_progress(p * 0.45, &format!("第 1/2 階段分析中 {p:.0}%"));
+        }, None) {
+            let _ = fs::remove_dir_all(&pass_dir);
+            return Err(e);
+        }
+
+        let mut p2 = common_v;
+        p2.extend([
+            "-pass".into(), "2".into(),
+            "-passlogfile".into(), pass_log,
+            "-pix_fmt".into(), "yuv420p".into(),
+        ]);
+        p2.extend(safe_audio_args.iter().cloned());
+        p2.extend(faststart.iter().cloned());
+        p2.push(tmp_out.to_string_lossy().to_string());
+
+        let res = self.run_ffmpeg(&p2, info.duration, cancel, &|p, _| {
+            on_progress(45.0 + p * 0.54, &format!("第 2/2 階段精準壓縮中 {p:.0}%"));
+        }, None);
+        let _ = fs::remove_dir_all(&pass_dir);
+        res
+    }
+
     pub fn compress_media(
         &self,
         input: &Path,
@@ -615,6 +705,10 @@ impl FFmpegEngine {
             }
         }
 
+        let fps_opt = spec
+            .fps
+            .filter(|&fps| !(spec.max_fps_only && info.fps > 0.0 && info.fps <= fps));
+
         let gpu = self.detect_gpu_acceleration(use_gpu, gpu_backend);
         let faststart: Vec<String> = if container == "MP4" {
             vec!["-movflags".into(), "+faststart".into()]
@@ -622,36 +716,112 @@ impl FFmpegEngine {
             vec![]
         };
 
-        let mut args = vec!["-y".into(), "-i".into(), input.to_string_lossy().to_string()];
-        if info.has_video {
-            args.extend(["-vf".into(), vf.join(",")]);
-            if let Some(fps) = spec.fps {
-                if !(spec.max_fps_only && info.fps > 0.0 && info.fps <= fps) {
-                    args.extend(["-r".into(), format!("{fps}")]);
-                }
-            }
-
-            if spec.rate_control == "target_size" && v_br > 0 && gpu.has_gpu && gpu.backend == "nvenc" {
+        // Real 2-pass / tightened NVENC multipass path for accurate target_size
+        if spec.rate_control == "target_size" && v_br > 0 && info.has_video {
+            let mut handled = false;
+            if gpu.has_gpu && gpu.backend == "nvenc" && container != "WEBM" {
                 let enc = match spec.video_codec.as_str() {
                     "hevc" => &gpu.hevc_encoder,
                     "av1" => &gpu.av1_encoder,
                     _ => &gpu.h264_encoder,
                 };
+                let mut args = vec![
+                    "-y".into(),
+                    "-i".into(),
+                    input.to_string_lossy().to_string(),
+                    "-vf".into(),
+                    vf.join(","),
+                ];
+                if let Some(fps) = fps_opt {
+                    args.extend(["-r".into(), format!("{fps}")]);
+                }
                 args.extend([
-                    "-c:v".into(), enc.clone(), "-preset".into(), "p4".into(),
-                    "-tune".into(), "hq".into(), "-multipass".into(), "fullres".into(),
-                    "-rc".into(), "vbr".into(), "-b:v".into(), format!("{v_br}k"),
-                    "-maxrate".into(), format!("{}k", (v_br as f32 * 1.5) as u32),
-                    "-bufsize".into(), format!("{}k", v_br * 2), "-pix_fmt".into(), "yuv420p".into(),
+                    "-c:v".into(), enc.clone(),
+                    "-preset".into(), "p5".into(),
+                    "-tune".into(), "hq".into(),
+                    "-multipass".into(), "fullres".into(),
+                    "-rc".into(), "vbr".into(),
+                    "-b:v".into(), format!("{v_br}k"),
+                    "-maxrate".into(), format!("{}k", ((v_br as f32) * 1.12).round() as u32),
+                    "-bufsize".into(), format!("{v_br}k"),
+                    "-rc-lookahead".into(), "32".into(),
+                    "-spatial-aq".into(), "1".into(),
+                    "-pix_fmt".into(), "yuv420p".into(),
                 ]);
-            } else if container == "WEBM" {
+                args.extend(safe_audio_args.iter().cloned());
+                args.extend(faststart.iter().cloned());
+                args.push(tmp_out.to_string_lossy().to_string());
+                if self.run_ffmpeg(&args, info.duration, cancel, on_progress, None).is_ok() {
+                    handled = true;
+                } else {
+                    let _ = fs::remove_file(&tmp_out);
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("已取消任務".to_string());
+                    }
+                }
+            }
+            if !handled {
+                let cpu_audio = if !info.has_audio {
+                    vec!["-an".into()]
+                } else if container == "WEBM" {
+                    vec!["-c:a".into(), "libopus".into(), "-b:a".into(), format!("{a_br}k")]
+                } else {
+                    vec!["-c:a".into(), "aac".into(), "-b:a".into(), format!("{a_br}k")]
+                };
+                if let Err(e) = self.run_two_pass_cpu(
+                    input,
+                    &tmp_out,
+                    &container,
+                    &vf,
+                    fps_opt,
+                    &info,
+                    v_br,
+                    &cpu_audio,
+                    &faststart,
+                    cancel,
+                    on_progress,
+                ) {
+                    let _ = fs::remove_file(&tmp_out);
+                    return Err(e);
+                }
+            }
+            if output.exists() {
+                let _ = fs::remove_file(output);
+            }
+            fs::rename(&tmp_out, output).map_err(|e| format!("移動壓縮檔失敗: {e}"))?;
+            return Ok(output.to_path_buf());
+        }
+
+        // Source video bitrate cap to prevent CRF size bloat on already-compressed inputs
+        let orig_v_kbps: u32 = if info.video_bit_rate > 0 {
+            (info.video_bit_rate / 1000) as u32
+        } else if info.duration > 0.0 && info.size_bytes > 0 {
+            let total_k = ((info.size_bytes as f64 * 8.0) / info.duration / 1000.0) as u32;
+            let a_k = if info.has_audio {
+                if info.audio_bit_rate > 0 { (info.audio_bit_rate / 1000) as u32 } else { 192 }
+            } else {
+                0
+            };
+            total_k.saturating_sub(a_k)
+        } else {
+            0
+        };
+
+        let mut args = vec!["-y".into(), "-i".into(), input.to_string_lossy().to_string()];
+        if info.has_video {
+            args.extend(["-vf".into(), vf.join(",")]);
+            if let Some(fps) = fps_opt {
+                args.extend(["-r".into(), format!("{fps}")]);
+            }
+
+            if container == "WEBM" {
                 args.extend([
                     "-c:v".into(), "libvpx-vp9".into(), "-tile-columns".into(), "2".into(),
                     "-row-mt".into(), "1".into(), "-deadline".into(), "good".into(),
                     "-cpu-used".into(), "4".into(), "-threads".into(), "0".into(),
                     "-pix_fmt".into(), "yuv420p".into(),
                 ]);
-                if v_br > 0 && matches!(spec.rate_control.as_str(), "abr" | "cbr" | "target_size") {
+                if v_br > 0 && matches!(spec.rate_control.as_str(), "abr" | "cbr") {
                     args.extend(["-b:v".into(), format!("{v_br}k")]);
                 } else {
                     args.extend(["-crf".into(), spec.crf.min(63).to_string(), "-b:v".into(), "0".into()]);
@@ -670,7 +840,7 @@ impl FFmpegEngine {
                         "-maxrate".into(), format!("{v_br}k"),
                         "-bufsize".into(), format!("{}k", v_br * 2),
                     ]);
-                } else if matches!(spec.rate_control.as_str(), "abr" | "target_size") && v_br > 0 {
+                } else if spec.rate_control == "abr" && v_br > 0 {
                     args.extend(["-b:v".into(), format!("{v_br}k")]);
                 } else if gpu.backend == "nvenc" {
                     args.extend([
@@ -678,6 +848,12 @@ impl FFmpegEngine {
                         "-rc".into(), "vbr".into(), "-cq".into(), spec.crf.to_string(),
                         "-b:v".into(), "0".into(), "-spatial-aq".into(), "1".into(),
                     ]);
+                    if orig_v_kbps > 200 {
+                        args.extend([
+                            "-maxrate".into(), format!("{orig_v_kbps}k"),
+                            "-bufsize".into(), format!("{}k", orig_v_kbps * 2),
+                        ]);
+                    }
                 } else if gpu.backend == "qsv" {
                     args.extend(["-global_quality".into(), spec.crf.to_string()]);
                 } else if gpu.backend == "amf" {
@@ -701,10 +877,16 @@ impl FFmpegEngine {
                         "-maxrate".into(), format!("{v_br}k"),
                         "-bufsize".into(), format!("{}k", v_br * 2),
                     ]);
-                } else if matches!(spec.rate_control.as_str(), "abr" | "target_size") && v_br > 0 {
+                } else if spec.rate_control == "abr" && v_br > 0 {
                     args.extend(["-b:v".into(), format!("{v_br}k")]);
                 } else {
                     args.extend(["-preset".into(), "veryfast".into(), "-crf".into(), spec.crf.to_string()]);
+                    if orig_v_kbps > 200 {
+                        args.extend([
+                            "-maxrate".into(), format!("{orig_v_kbps}k"),
+                            "-bufsize".into(), format!("{}k", orig_v_kbps * 2),
+                        ]);
+                    }
                 }
             }
         } else {
@@ -731,10 +913,16 @@ impl FFmpegEngine {
                 "-pix_fmt".into(),
                 "yuv420p".into(),
             ];
-            if v_br > 0 && matches!(spec.rate_control.as_str(), "abr" | "cbr" | "target_size") {
+            if v_br > 0 && matches!(spec.rate_control.as_str(), "abr" | "cbr") {
                 fb.extend(["-b:v".into(), format!("{v_br}k")]);
             } else {
                 fb.extend(["-preset".into(), "veryfast".into(), "-crf".into(), spec.crf.to_string()]);
+                if orig_v_kbps > 200 {
+                    fb.extend([
+                        "-maxrate".into(), format!("{orig_v_kbps}k"),
+                        "-bufsize".into(), format!("{}k", orig_v_kbps * 2),
+                    ]);
+                }
             }
             if info.has_audio {
                 fb.extend([
@@ -785,29 +973,38 @@ impl FFmpegEngine {
         let stderr_handle = child.stderr.take().map(|se| {
             std::thread::spawn(move || {
                 use std::io::Read;
-                let mut buf = String::new();
+                let mut buf = Vec::new();
                 let mut se = se;
-                let _ = se.read_to_string(&mut buf);
-                buf
+                let _ = se.read_to_end(&mut buf);
+                String::from_utf8_lossy(&buf).into_owned()
             })
         });
 
         let mut cancelled = false;
         if let Some(stdout) = child.stdout.take() {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                if cancel.load(Ordering::Relaxed) {
-                    let _ = child.kill();
-                    cancelled = true;
-                    break;
-                }
-                if let Some(val) = line.strip_prefix("out_time_us=") {
-                    if let Ok(us) = val.trim().parse::<f64>() {
-                        if total_duration > 0.0 {
-                            let pct = ((us / 1_000_000.0) / total_duration * 100.0).clamp(0.0, 99.0) as f32;
-                            on_progress(pct, &format!("編碼中 {pct:.1}%"));
+            let mut reader = BufReader::new(stdout);
+            let mut buf = Vec::with_capacity(256);
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if cancel.load(Ordering::Relaxed) {
+                            let _ = child.kill();
+                            cancelled = true;
+                            break;
+                        }
+                        let line = String::from_utf8_lossy(&buf);
+                        if let Some(val) = line.strip_prefix("out_time_us=") {
+                            if let Ok(us) = val.trim().parse::<f64>() {
+                                if total_duration > 0.0 {
+                                    let pct = ((us / 1_000_000.0) / total_duration * 100.0).clamp(0.0, 99.0) as f32;
+                                    on_progress(pct, &format!("編碼中 {pct:.1}%"));
+                                }
+                            }
                         }
                     }
+                    Err(_) => break,
                 }
             }
         }
@@ -842,6 +1039,7 @@ pub fn find_binary(name: &str) -> String {
     };
 
     let mut candidates = vec![
+        crate::core::config::local_data_dir().join("bin").join(&exe_name),
         PathBuf::from("bin").join(&exe_name),
         PathBuf::from("..").join("bin").join(&exe_name),
     ];
@@ -934,6 +1132,58 @@ mod tests {
             .expect("compress_media M4A failed");
         assert!(m4a_out.is_file() && fs::metadata(&m4a_out).unwrap().len() > 0);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_target_size_two_pass_accuracy_if_available() {
+        let engine = FFmpegEngine::new();
+        if !engine.is_available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("mmd_rs_2pass_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let src = dir.join("src_vid.mp4");
+        let out = dir.join("out_05mb.mp4");
+
+        let ok = new_cmd(&engine.ffmpeg_path)
+            .args([
+                "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:d=3:r=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "16",
+                "-c:a", "aac", "-b:a", "128k",
+                &src.to_string_lossy(),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ok {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let spec = CompressionSpec {
+            container: "MP4".to_string(),
+            video_codec: "h264".to_string(),
+            rate_control: "target_size".to_string(),
+            target_size_mb: Some(0.5),
+            audio_codec: "aac".to_string(),
+            audio_bitrate_kbps: 128,
+            two_pass: true,
+            ..Default::default()
+        };
+        engine
+            .compress_media(&src, &out, &spec, false, "cpu", &cancel, &|_, _| {})
+            .expect("2-pass target_size failed");
+        let bytes = fs::metadata(&out).unwrap().len();
+        let mb = bytes as f64 / (1024.0 * 1024.0);
+        assert!(
+            (0.35..=0.65).contains(&mb),
+            "expected ~0.50 MiB, got {mb:.3} MiB ({bytes} bytes)"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

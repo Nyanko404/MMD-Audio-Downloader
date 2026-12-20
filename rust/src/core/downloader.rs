@@ -324,6 +324,32 @@ impl Drop for TempDirGuard {
     }
 }
 
+fn read_title_from_info_json(dir: &Path) -> Option<String> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !name.ends_with(".info.json") {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        for key in ["title", "fulltitle"] {
+            if let Some(s) = val.get(key).and_then(|x| x.as_str()) {
+                let t = s.trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn run_ytdlp_attempt(
     bin: &str,
     base_args: &[String],
@@ -332,7 +358,7 @@ fn run_ytdlp_attempt(
     direct_mp4: bool,
     cancel: &Arc<AtomicBool>,
     on_progress: &dyn Fn(f32, &str),
-) -> Result<Option<String>, (bool, String)> {
+) -> Result<(), (bool, String)> {
     let mut cmd = new_cmd(bin);
     cmd.args(base_args)
         .args(extra_args)
@@ -347,38 +373,39 @@ fn run_ytdlp_attempt(
     let stderr_handle = child.stderr.take().map(|se| {
         std::thread::spawn(move || {
             use std::io::Read;
-            let mut buf = String::new();
+            let mut buf = Vec::new();
             let mut se = se;
-            let _ = se.read_to_string(&mut buf);
-            buf
+            let _ = se.read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
         })
     });
 
-    let mut captured_title: Option<String> = None;
     let mut cancelled = false;
     if let Some(stdout) = child.stdout.take() {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines().map_while(Result::ok) {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                cancelled = true;
-                break;
-            }
-            if let Some(t) = line.strip_prefix("MMD_TITLE:") {
-                let trimmed = t.trim();
-                if !trimmed.is_empty() {
-                    captured_title = Some(trimmed.to_string());
-                }
-                continue;
-            }
-            if let Some(idx) = line.find('%') {
-                let prefix = &line[..idx];
-                if let Some(num_str) = prefix.split_whitespace().last() {
-                    if let Ok(pct) = num_str.parse::<f32>() {
-                        let scale = if direct_mp4 { 0.96 } else { 0.75 };
-                        on_progress(pct.clamp(0.0, 99.0) * scale, &format!("下載中 {pct:.1}%"));
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::with_capacity(512);
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        let _ = child.kill();
+                        cancelled = true;
+                        break;
+                    }
+                    let line = String::from_utf8_lossy(&buf);
+                    if let Some(idx) = line.find('%') {
+                        let prefix = &line[..idx];
+                        if let Some(num_str) = prefix.split_whitespace().last() {
+                            if let Ok(pct) = num_str.parse::<f32>() {
+                                let scale = if direct_mp4 { 0.96 } else { 0.75 };
+                                on_progress(pct.clamp(0.0, 99.0) * scale, &format!("下載中 {pct:.1}%"));
+                            }
+                        }
                     }
                 }
+                Err(_) => break,
             }
         }
     }
@@ -396,7 +423,7 @@ fn run_ytdlp_attempt(
     if !status.success() {
         return Err((false, err_txt));
     }
-    Ok(captured_title)
+    Ok(())
 }
 
 pub fn download_and_convert(
@@ -445,8 +472,8 @@ pub fn download_and_convert(
         "--socket-timeout".to_string(),
         "30".to_string(),
         "--no-mtime".to_string(),
-        "--print".to_string(),
-        "before_dl:MMD_TITLE:%(title)s".to_string(),
+        "--write-info-json".to_string(),
+        "--no-write-playlist-metafiles".to_string(),
         "--ffmpeg-location".to_string(),
         ffmpeg.ffmpeg_path.clone(),
         "-o".to_string(),
@@ -506,8 +533,8 @@ pub fn download_and_convert(
     }
 
     let first = run_ytdlp_attempt(&bin, &args, &[], &clean_url, direct_mp4, cancel, on_progress);
-    let captured_title = match first {
-        Ok(title) => title,
+    match first {
+        Ok(()) => {}
         Err((true, msg)) => return Err(msg),
         Err((false, err_txt)) => {
             let err_lower = err_txt.to_ascii_lowercase();
@@ -530,7 +557,7 @@ pub fn download_and_convert(
                     cancel,
                     on_progress,
                 ) {
-                    Ok(title) => title,
+                    Ok(()) => {}
                     Err((true, msg)) => return Err(msg),
                     Err((false, err2)) => return Err(translate_download_error(&err2)),
                 }
@@ -538,7 +565,9 @@ pub fn download_and_convert(
                 return Err(translate_download_error(&err_txt));
             }
         }
-    };
+    }
+
+    let captured_title = read_title_from_info_json(&temp_dir);
 
     // Locate the largest valid media file inside this job's isolated temp directory
     const IGNORED_EXTS: &[&str] = &[
@@ -614,5 +643,24 @@ mod tests {
         assert!(should_install_ytdlp("2026.12.12", "2026.12.18.232715", "stable", true));
         assert!(!should_install_ytdlp("2026.12.18.232715", "2026.12.18.232715", "nightly", true));
         assert!(!should_install_ytdlp("2026.12.12", "2026.12.18.232715", "stable", false));
+    }
+
+    #[test]
+    fn test_read_title_from_info_json_utf8() {
+        let dir = std::env::temp_dir().join(format!("mmd_info_json_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let json_path = dir.join("795p_Ozzqs4.info.json");
+        let content = r#"{"id":"795p_Ozzqs4","title":"【初音ミク MMD】絶頂讃歌 / 和ぬか【YYB Orient Blossom Miku】"}"#;
+        fs::write(&json_path, content.as_bytes()).unwrap();
+        let title = read_title_from_info_json(&dir).expect("should read UTF-8 title");
+        assert_eq!(
+            title,
+            "【初音ミク MMD】絶頂讃歌 / 和ぬか【YYB Orient Blossom Miku】"
+        );
+        assert_eq!(
+            sanitize_filename(&title),
+            "【初音ミク MMD】絶頂讃歌 _ 和ぬか【YYB Orient Blossom Miku】"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
