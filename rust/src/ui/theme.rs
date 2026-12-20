@@ -116,39 +116,56 @@ pub fn display_font(size: f32) -> FontId {
 
 pub fn load_cjk_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    let mut cjk_name: Option<String> = None;
+    let mut loaded_names: Vec<String> = Vec::new();
 
-    let cjk_candidates = [
-        r"C:\Windows\Fonts\msjh.ttc",
-        r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\YuGothM.ttc",
-        r"C:\Windows\Fonts\segoeui.ttf",
+    // Load ordered multi-script fallback groups so CJK, Japanese, Korean (Hangul),
+    // European/Cyrillic/Greek/Vietnamese, Thai/Arabic/Hebrew, Symbols & Emoji all render cleanly.
+    let font_groups: &[&[&str]] = &[
+        // Primary Traditional/Simplified Chinese
+        &[r"C:\Windows\Fonts\msjh.ttc", r"C:\Windows\Fonts\msyh.ttc"],
+        // Japanese Kana & Kanji
+        &[r"C:\Windows\Fonts\YuGothM.ttc", r"C:\Windows\Fonts\meiryo.ttc"],
+        // Korean Hangul
+        &[r"C:\Windows\Fonts\malgun.ttf"],
+        // Latin Extended / Cyrillic / Greek / Vietnamese
+        &[r"C:\Windows\Fonts\segoeui.ttf"],
+        // Arabic / Hebrew / Thai
+        &[r"C:\Windows\Fonts\tahoma.ttf"],
+        &[r"C:\Windows\Fonts\leelawui.ttf"],
+        // Unicode Symbols & Emoji
+        &[r"C:\Windows\Fonts\seguisym.ttf"],
+        &[r"C:\Windows\Fonts\seguiemj.ttf"],
     ];
-    for p in cjk_candidates {
-        if Path::new(p).is_file() {
-            if let Ok(bytes) = fs::read(p) {
-                let name = Path::new(p)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("cjk")
-                    .to_string();
-                fonts
-                    .font_data
-                    .insert(name.clone(), FontData::from_owned(bytes).into());
-                fonts
-                    .families
-                    .entry(FontFamily::Proportional)
-                    .or_default()
-                    .insert(0, name.clone());
-                fonts
-                    .families
-                    .entry(FontFamily::Monospace)
-                    .or_default()
-                    .push(name.clone());
-                cjk_name = Some(name);
-                break;
+
+    for group in font_groups {
+        for p in *group {
+            if Path::new(p).is_file() {
+                if let Ok(bytes) = fs::read(p) {
+                    let name = Path::new(p)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("sysfont")
+                        .to_string();
+                    if !loaded_names.contains(&name) {
+                        fonts
+                            .font_data
+                            .insert(name.clone(), FontData::from_owned(bytes).into());
+                        loaded_names.push(name);
+                    }
+                    break;
+                }
             }
         }
+    }
+
+    // Prepend multi-script chain in priority order to Proportional (keeping egui defaults as tail)
+    let prop = fonts.families.entry(FontFamily::Proportional).or_default();
+    for (idx, name) in loaded_names.iter().enumerate() {
+        prop.insert(idx, name.clone());
+    }
+    let mono = fonts.families.entry(FontFamily::Monospace).or_default();
+    for name in &loaded_names {
+        mono.push(name.clone());
     }
 
     // Load bundled Barlow Condensed display font (matching original Python editorial UI)
@@ -184,8 +201,8 @@ pub fn load_cjk_fonts(ctx: &egui::Context) {
             }
         }
     }
-    if let Some(cjk) = cjk_name {
-        display_chain.push(cjk);
+    for name in &loaded_names {
+        display_chain.push(name.clone());
     }
     fonts
         .families
