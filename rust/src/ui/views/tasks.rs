@@ -4,7 +4,9 @@ use crate::core::url_utils::format_bytes;
 use crate::ui::app::{ActiveView, MmdApp};
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{render_badge_pill, render_card, render_hero};
+use crate::ui::widgets::{
+    render_badge_pill, render_card, render_hero, render_icon_btn, render_slim_progress_bar,
+};
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2};
 use std::path::PathBuf;
 
@@ -29,31 +31,33 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         .filter(|t| matches!(t.status, TaskStatus::Failed | TaskStatus::Cancelled))
         .count();
 
-    // 1. Stat Badges + Toolbar Actions (matching original Python Task Queue header)
-    ui.horizontal(|ui| {
-        render_badge_pill(ui, p, &format!("{} {running_n}", tr(lang, "tasks.running")), p.accent);
-        render_badge_pill(ui, p, &format!("{} {done_n}", tr(lang, "tasks.done")), p.success);
-        render_badge_pill(ui, p, &format!("{} {fail_n}", tr(lang, "tasks.failed")), p.danger);
+    // 1. Stat Badges + Toolbar Actions inside Card (matching original Python Task Queue header)
+    render_card(ui, p, cw, |ui| {
+        ui.horizontal(|ui| {
+            render_badge_pill(ui, p, &format!("{} {running_n}", tr(lang, "tasks.running")), p.accent);
+            render_badge_pill(ui, p, &format!("{} {done_n}", tr(lang, "tasks.done")), p.success);
+            render_badge_pill(ui, p, &format!("{} {fail_n}", tr(lang, "tasks.failed")), p.danger);
 
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button(tr(lang, "tasks.export")).clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("mmd_task_history.json")
-                    .add_filter("JSON", &["json"])
-                    .save_file()
-                {
-                    match app.task_mgr.export_history_json(&path) {
-                        Ok(_) => app.show_toast(tr(lang, "toast.history_exported"), p.success),
-                        Err(e) => app.show_toast(e, p.danger),
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if render_icon_btn(ui, p, "export", tr(lang, "tasks.export"), Vec2::new(98.0, 32.0), false) {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_file_name("mmd_task_history.json")
+                        .add_filter("JSON", &["json"])
+                        .save_file()
+                    {
+                        match app.task_mgr.export_history_json(&path) {
+                            Ok(_) => app.show_toast(tr(lang, "toast.history_exported"), p.success),
+                            Err(e) => app.show_toast(e, p.danger),
+                        }
                     }
                 }
-            }
-            if ui.button(tr(lang, "tasks.clear")).clicked() {
-                app.task_mgr.clear_finished();
-            }
-            if ui.button(tr(lang, "tasks.open_dir")).clicked() {
-                let _ = open::that(&app.cfg.output_dir);
-            }
+                if render_icon_btn(ui, p, "trash", tr(lang, "tasks.clear"), Vec2::new(108.0, 32.0), false) {
+                    app.task_mgr.clear_finished();
+                }
+                if render_icon_btn(ui, p, "folder", tr(lang, "tasks.open_dir"), Vec2::new(118.0, 32.0), false) {
+                    let _ = open::that(&app.cfg.output_dir);
+                }
+            });
         });
     });
 
@@ -136,16 +140,19 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 });
             });
 
-            ui.add_space(4.0);
-            ui.add(
-                egui::ProgressBar::new(t.progress / 100.0).fill(match t.status {
-                    TaskStatus::Failed => p.danger,
-                    TaskStatus::Completed => p.success,
-                    TaskStatus::Queued => p.warning,
-                    _ => p.accent,
-                }),
-            );
+            ui.add_space(6.0);
+            let bar_col = match t.status {
+                TaskStatus::Failed => p.danger,
+                TaskStatus::Completed => p.success,
+                TaskStatus::Queued => p.warning,
+                _ => p.accent,
+            };
+            let anim_prog = ui
+                .ctx()
+                .animate_value_with_time(egui::Id::new(("tp", t.id)), t.progress / 100.0, 0.16);
+            render_slim_progress_bar(ui, p, anim_prog, bar_col, 6.0);
 
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let meta_col = match t.status {
                     TaskStatus::Failed => p.danger,
@@ -163,26 +170,26 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                         .size(11.5),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("x").clicked() {
+                    if render_icon_btn(ui, p, "trash", "", Vec2::new(32.0, 30.0), false) {
                         app.task_mgr.remove_task(t.id);
                     }
-                    if ui.button(tr(lang, "tasks.detail")).clicked() {
+                    if render_icon_btn(ui, p, "info", tr(lang, "tasks.detail"), Vec2::new(66.0, 30.0), false) {
                         app.detail_task = Some(t.clone());
                     }
                     if matches!(t.status, TaskStatus::Queued | TaskStatus::Running)
-                        && ui.button(tr(lang, "tasks.cancel")).clicked()
+                        && render_icon_btn(ui, p, "stop", tr(lang, "tasks.cancel"), Vec2::new(66.0, 30.0), false)
                     {
                         app.task_mgr.cancel_task(t.id);
                     }
                     if matches!(t.status, TaskStatus::Failed | TaskStatus::Cancelled)
                         && t.request.is_some()
-                        && ui.button(tr(lang, "tasks.retry")).clicked()
+                        && render_icon_btn(ui, p, "refresh", tr(lang, "tasks.retry"), Vec2::new(66.0, 30.0), false)
                     {
                         app.task_mgr.retry_task(t.id);
                     }
                     if t.status == TaskStatus::Completed {
                         if let Some(out) = &t.output_file {
-                            if ui.button(tr(lang, "tasks.open_loc")).clicked() {
+                            if render_icon_btn(ui, p, "folder", tr(lang, "tasks.open_loc"), Vec2::new(88.0, 30.0), false) {
                                 if let Some(parent) = out.parent() {
                                     let _ = open::that(parent);
                                 }
@@ -192,7 +199,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                                 .and_then(|e| e.to_str())
                                 .map(|e| matches!(e.to_ascii_lowercase().as_str(), "wav" | "mp3" | "flac" | "ogg" | "m4a"))
                                 .unwrap_or(false)
-                                && ui.button(tr(lang, "tasks.preview")).clicked()
+                                && render_icon_btn(ui, p, "play", tr(lang, "tasks.preview"), Vec2::new(68.0, 30.0), false)
                             {
                                 play_path = Some(out.clone());
                             }

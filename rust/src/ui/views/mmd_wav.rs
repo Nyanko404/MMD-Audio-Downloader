@@ -5,8 +5,8 @@ use crate::ui::app::{media_exts, MmdApp};
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::{display_font, Palette};
 use crate::ui::widgets::{
-    render_card, render_card_header, render_hero, render_or_divider, render_primary_btn,
-    styled_slim_slider, styled_text_input,
+    render_card, render_card_header, render_hero, render_icon_btn, render_or_divider,
+    render_primary_btn_with_icon, styled_slim_slider, styled_text_input,
 };
 use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2};
 use std::path::PathBuf;
@@ -44,10 +44,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 egui::Label::new(RichText::new(tr(lang, "mmd.url_lbl")).color(p.text_secondary).size(12.5)),
             );
             styled_text_input(ui, p, &mut app.mmd_url, tr(lang, "mmd.url_ph"), input_w);
-            if ui
-                .add_sized([104.0, 36.0], egui::Button::new(tr(lang, "common.paste")))
-                .clicked()
-            {
+            if render_icon_btn(ui, p, "clipboard", tr(lang, "common.paste"), Vec2::new(104.0, 36.0), false) {
                 paste_url = true;
             }
         });
@@ -64,13 +61,10 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             let show_clear = !app.mmd_file.is_empty();
             let fw = if show_clear { input_w - 38.0 } else { input_w };
             styled_text_input(ui, p, &mut app.mmd_file, tr(lang, "mmd.file_ph"), fw.max(120.0));
-            if show_clear && ui.add_sized([30.0, 36.0], egui::Button::new("x")).clicked() {
+            if show_clear && render_icon_btn(ui, p, "trash", "", Vec2::new(32.0, 36.0), false) {
                 clear_file = true;
             }
-            if ui
-                .add_sized([104.0, 36.0], egui::Button::new(tr(lang, "common.browse")))
-                .clicked()
-            {
+            if render_icon_btn(ui, p, "folder", tr(lang, "common.browse"), Vec2::new(104.0, 36.0), false) {
                 pick_file = true;
             }
         });
@@ -119,7 +113,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if render_primary_btn(ui, p, tr(lang, "mmd.cta"), 240.0) {
+            if render_primary_btn_with_icon(ui, p, Some("waveform"), tr(lang, "mmd.cta"), 252.0) {
                 let raw_start = app.mmd_trim_start.trim();
                 let raw_end = app.mmd_trim_end.trim();
                 let parsed_start = if raw_start.is_empty() {
@@ -315,10 +309,20 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         let painter = ui.painter();
         painter.rect(rect, CornerRadius::same(8), p.bg_input, Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
         let mid_y = rect.center().y;
-        painter.line_segment(
-            [Pos2::new(rect.min.x + 8.0, mid_y), Pos2::new(rect.max.x - 8.0, mid_y)],
-            Stroke::new(1.0_f32, p.border_strong),
-        );
+        if app.mmd_peaks.is_empty() && !loaded {
+            let mut x = rect.min.x + 12.0;
+            let ds = Stroke::new(1.0_f32, p.border_strong);
+            while x < rect.max.x - 12.0 {
+                let x2 = (x + 6.0).min(rect.max.x - 12.0);
+                painter.line_segment([Pos2::new(x, mid_y), Pos2::new(x2, mid_y)], ds);
+                x += 10.0;
+            }
+        } else {
+            painter.line_segment(
+                [Pos2::new(rect.min.x + 8.0, mid_y), Pos2::new(rect.max.x - 8.0, mid_y)],
+                Stroke::new(1.0_f32, p.border_strong),
+            );
+        }
         if app.mmd_peaks.is_empty() {
             if loaded {
                 let pad = 16.0;
@@ -371,7 +375,12 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let play_txt = tr(lang, if is_playing { "mmd.pause" } else { "mmd.play" });
-            let pb = ui.add_enabled(loaded, egui::Button::new(format!("   {play_txt}")).min_size(Vec2::new(82.0, 32.0)));
+            let pb = ui.add_enabled(
+                loaded,
+                egui::Button::new(format!("   {play_txt}"))
+                    .corner_radius(CornerRadius::same(16))
+                    .min_size(Vec2::new(86.0, 32.0)),
+            );
             paint_icon(
                 ui.painter(),
                 if is_playing { "pause" } else { "play" },

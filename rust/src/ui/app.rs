@@ -16,6 +16,7 @@ use eframe::egui::{
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
 const MEDIA_EXTS: &[&str] = &[
     "mp3", "mp4", "wav", "flac", "m4a", "mkv", "webm", "ogg", "aac", "mov", "avi", "gif", "opus",
@@ -40,6 +41,7 @@ pub struct ToastMsg {
     text: String,
     color: Color32,
     ttl: f32,
+    max_ttl: f32,
 }
 
 pub struct MmdApp {
@@ -115,6 +117,8 @@ pub struct MmdApp {
     styles_applied_key: String,
     last_dark_titlebar: Option<bool>,
     brand_tex: Option<egui::TextureHandle>,
+    prev_view: ActiveView,
+    view_anim_start: Instant,
 }
 
 impl MmdApp {
@@ -243,6 +247,8 @@ impl MmdApp {
             styles_applied_key: String::new(),
             last_dark_titlebar: None,
             brand_tex,
+            prev_view: ActiveView::MmdWav,
+            view_anim_start: Instant::now(),
         }
     }
 
@@ -251,6 +257,7 @@ impl MmdApp {
             text: text.into(),
             color,
             ttl: 3.5,
+            max_ttl: 3.5,
         });
     }
 
@@ -482,8 +489,10 @@ impl eframe::App for MmdApp {
                 });
             });
 
-        // Left Collapsible Sidebar
-        let side_w = if self.cfg.sidebar_collapsed { 62.0 } else { 210.0 };
+        // Left Collapsible Sidebar (smooth 60fps width animation)
+        let target_side_w = if self.cfg.sidebar_collapsed { 62.0 } else { 210.0 };
+        let side_w = ctx.animate_value_with_time(egui::Id::new("sidebar_w"), target_side_w, 0.22);
+        let draw_collapsed = side_w < 130.0;
         egui::SidePanel::left("sidebar")
             .exact_width(side_w)
             .frame(
@@ -493,7 +502,7 @@ impl eframe::App for MmdApp {
                     .inner_margin(egui::Margin::same(10)),
             )
             .show(ctx, |ui| {
-                if nav_button(ui, &p, "collapse", tr(self.lang, "nav.collapse"), false, self.cfg.sidebar_collapsed) {
+                if nav_button(ui, &p, "collapse", tr(self.lang, "nav.collapse"), false, draw_collapsed) {
                     self.cfg.sidebar_collapsed = !self.cfg.sidebar_collapsed;
                     let _ = save_config(&self.cfg);
                 }
@@ -508,14 +517,14 @@ impl eframe::App for MmdApp {
                     (ActiveView::Settings, "settings", "nav.settings"),
                 ];
                 for (target, icon, key) in nav_items {
-                    if nav_button(ui, &p, icon, tr(self.lang, key), self.view == target, self.cfg.sidebar_collapsed) {
+                    if nav_button(ui, &p, icon, tr(self.lang, key), self.view == target, draw_collapsed) {
                         self.view = target;
                     }
                     ui.add_space(4.0);
                 }
 
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                    if !self.cfg.sidebar_collapsed {
+                    if !draw_collapsed {
                         ui.add_space(4.0);
                         ui.label(RichText::new("16-bit PCM WAV Engine").color(p.text_muted).size(10.5));
                         ui.label(
@@ -533,6 +542,18 @@ impl eframe::App for MmdApp {
                 });
             });
 
+        // Track view switch for smooth slide-up entrance animation
+        if self.view != self.prev_view {
+            self.prev_view = self.view;
+            self.view_anim_start = Instant::now();
+        }
+        let anim_t = (self.view_anim_start.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - anim_t).powi(3);
+        let slide_y = (1.0 - ease) * 12.0;
+        if anim_t < 1.0 {
+            ctx.request_repaint();
+        }
+
         // Main Centered Single-Column Content Area
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.bg_window).inner_margin(egui::Margin::same(24)))
@@ -541,6 +562,7 @@ impl eframe::App for MmdApp {
                     let avail = ui.max_rect().width();
                     let cw = avail.min(1040.0).max(400.0);
                     let pad = ((avail - cw) * 0.5).max(0.0);
+                    ui.add_space(slide_y);
                     ui.horizontal(|ui| {
                         ui.add_space(pad);
                         ui.vertical(|ui| {
@@ -594,24 +616,48 @@ impl eframe::App for MmdApp {
             }
         }
 
-        // Floating Toast Notification
+        // Floating Toast Notification with smooth slide-in & fade-out
         if let Some(toast) = &mut self.toast {
             let dt = ctx.input(|i| i.unstable_dt).min(0.1);
             toast.ttl -= dt;
             let text = toast.text.clone();
             let col = toast.color;
+            let elapsed = (toast.max_ttl - toast.ttl).max(0.0);
             if toast.ttl > 0.0 {
-                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                let in_t = (elapsed / 0.2).clamp(0.0, 1.0);
+                let out_t = (toast.ttl / 0.3).clamp(0.0, 1.0);
+                let alpha = in_t.min(out_t);
+                let ease_in = 1.0 - (1.0 - in_t).powi(3);
+                let y_off = -20.0 + (1.0 - ease_in) * 14.0;
+                ctx.request_repaint();
                 egui::Area::new(egui::Id::new("toast"))
-                    .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-20.0, -20.0))
+                    .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-20.0, y_off))
                     .show(ctx, |ui| {
+                        let bg = Color32::from_rgba_unmultiplied(
+                            p.bg_card.r(),
+                            p.bg_card.g(),
+                            p.bg_card.b(),
+                            (255.0 * alpha) as u8,
+                        );
+                        let br = Color32::from_rgba_unmultiplied(
+                            col.r(),
+                            col.g(),
+                            col.b(),
+                            (255.0 * alpha) as u8,
+                        );
+                        let tc = Color32::from_rgba_unmultiplied(
+                            p.text_primary.r(),
+                            p.text_primary.g(),
+                            p.text_primary.b(),
+                            (255.0 * alpha) as u8,
+                        );
                         Frame::new()
-                            .fill(p.bg_card)
-                            .stroke(Stroke::new(1.5_f32, col))
+                            .fill(bg)
+                            .stroke(Stroke::new(1.5_f32, br))
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(egui::Margin::symmetric(14, 10))
                             .show(ui, |ui| {
-                                ui.label(RichText::new(text).color(p.text_primary).size(12.5));
+                                ui.label(RichText::new(text).color(tc).size(12.5));
                             });
                     });
             } else {

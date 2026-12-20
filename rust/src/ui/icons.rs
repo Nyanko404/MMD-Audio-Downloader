@@ -166,6 +166,41 @@ pub fn paint_icon(painter: &Painter, name: &str, center: Pos2, size: f32, color:
             painter.line_segment([Pos2::new(center.x + r * 0.42, center.y - r * 0.32), Pos2::new(center.x + r * 0.42, center.y + r * 0.32)], s);
             painter.line_segment([Pos2::new(center.x + r * 0.78, center.y - r * 0.56), Pos2::new(center.x + r * 0.78, center.y + r * 0.56)], s);
         }
+        "clipboard" => {
+            let body = Rect::from_min_max(
+                Pos2::new(center.x - r * 0.68, center.y - r * 0.58),
+                Pos2::new(center.x + r * 0.68, center.y + r * 0.85),
+            );
+            painter.rect_stroke(body, CornerRadius::same(2), s, egui::StrokeKind::Inside);
+            let clip = Rect::from_center_size(
+                Pos2::new(center.x, center.y - r * 0.62),
+                Vec2::new(r * 0.72, r * 0.34),
+            );
+            painter.rect_stroke(clip, CornerRadius::same(2), s, egui::StrokeKind::Inside);
+        }
+        "export" => {
+            let tray = Rect::from_min_max(
+                Pos2::new(center.x - r * 0.78, center.y - r * 0.05),
+                Pos2::new(center.x + r * 0.78, center.y + r * 0.82),
+            );
+            painter.line_segment([tray.left_top(), tray.left_bottom()], s);
+            painter.line_segment([tray.left_bottom(), tray.right_bottom()], s);
+            painter.line_segment([tray.right_bottom(), tray.right_top()], s);
+            painter.line_segment([Pos2::new(center.x, center.y + r * 0.35), Pos2::new(center.x, center.y - r * 0.78)], s);
+            painter.line_segment([Pos2::new(center.x - r * 0.42, center.y - r * 0.35), Pos2::new(center.x, center.y - r * 0.78)], s);
+            painter.line_segment([Pos2::new(center.x + r * 0.42, center.y - r * 0.35), Pos2::new(center.x, center.y - r * 0.78)], s);
+        }
+        "search" => {
+            let c = center + Vec2::new(-r * 0.14, -r * 0.14);
+            painter.circle_stroke(c, r * 0.56, s);
+            painter.line_segment([c + Vec2::new(r * 0.4, r * 0.4), center + Vec2::new(r * 0.85, r * 0.85)], s);
+        }
+        "list" => {
+            for dy in [-r * 0.55, 0.0, r * 0.55] {
+                painter.circle_filled(Pos2::new(center.x - r * 0.68, center.y + dy), (size * 0.08).max(1.3), color);
+                painter.line_segment([Pos2::new(center.x - r * 0.28, center.y + dy), Pos2::new(center.x + r * 0.82, center.y + dy)], s);
+            }
+        }
         "brand" => {
             painter.circle_filled(center, r * 1.05, color);
             let ear_l = vec![

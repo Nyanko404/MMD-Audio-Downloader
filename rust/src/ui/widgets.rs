@@ -53,14 +53,111 @@ pub fn render_badge_pill(ui: &mut egui::Ui, p: &Palette, text: &str, col: Color3
 }
 
 pub fn render_primary_btn(ui: &mut egui::Ui, p: &Palette, label: &str, min_w: f32) -> bool {
-    ui.add_sized(
-        [min_w, 38.0],
-        egui::Button::new(RichText::new(label).color(Color32::WHITE).strong().size(13.5))
-            .fill(p.accent)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(19)),
-    )
-    .clicked()
+    render_primary_btn_with_icon(ui, p, None, label, min_w)
+}
+
+pub fn render_primary_btn_with_icon(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: Option<&str>,
+    label: &str,
+    min_w: f32,
+) -> bool {
+    let id = ui.make_persistent_id(("prim_btn", label));
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(min_w.max(96.0), 38.0), egui::Sense::click());
+    let hover_t = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.14);
+    let press_t = ui.ctx().animate_bool_with_time(id.with("p"), resp.is_pointer_button_down_on(), 0.08);
+    let fill = if press_t > 0.01 {
+        theme::blend(p.accent, Color32::BLACK, 0.14 * press_t)
+    } else {
+        theme::blend(p.accent, Color32::WHITE, 0.13 * hover_t)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(19), fill);
+    let font = egui::FontId::proportional(13.5);
+    let galley = painter.layout_no_wrap(label.to_string(), font, Color32::WHITE);
+    let icon_gap = if icon.is_some() { 20.0 } else { 0.0 };
+    let total_w = icon_gap + galley.size().x;
+    let start_x = rect.center().x - total_w * 0.5;
+    if let Some(ic) = icon {
+        paint_icon(
+            painter,
+            ic,
+            Pos2::new(start_x + 7.0, rect.center().y),
+            14.0,
+            Color32::WHITE,
+        );
+    }
+    painter.galley(
+        Pos2::new(start_x + icon_gap, rect.center().y - galley.size().y * 0.5),
+        galley,
+        Color32::WHITE,
+    );
+    resp.clicked()
+}
+
+pub fn render_icon_btn(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: &str,
+    label: &str,
+    min_size: Vec2,
+    pill: bool,
+) -> bool {
+    let id = ui.next_auto_id();
+    let font = egui::FontId::proportional(12.2);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, p.text_primary);
+    let content_w = if label.is_empty() { 26.0 } else { 20.0 + galley.size().x + 22.0 };
+    let desired = Vec2::new(min_size.x.max(content_w), min_size.y.max(30.0));
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let hover_t = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.14);
+    let base_bg = theme::blend(p.bg_input, p.bg_card, 0.72);
+    let fill = theme::blend(base_bg, p.accent_soft, 0.35 * hover_t);
+    let border_col = theme::blend(p.border_strong, p.accent, hover_t);
+    let radius = if pill { (desired.y * 0.5) as u8 } else { 10 };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(radius),
+        fill,
+        Stroke::new(1.0_f32, border_col),
+        egui::StrokeKind::Inside,
+    );
+    let fg = theme::blend(p.text_primary, p.accent_title, 0.3 * hover_t);
+    if label.is_empty() {
+        paint_icon(painter, icon, rect.center(), 13.5, fg);
+    } else {
+        let total_w = 19.0 + galley.size().x;
+        let sx = rect.center().x - total_w * 0.5;
+        paint_icon(painter, icon, Pos2::new(sx + 6.5, rect.center().y), 13.0, fg);
+        painter.galley(
+            Pos2::new(sx + 19.0, rect.center().y - galley.size().y * 0.5),
+            galley,
+            fg,
+        );
+    }
+    resp.clicked()
+}
+
+pub fn render_slim_progress_bar(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    progress_0_to_1: f32,
+    fill_col: Color32,
+    height: f32,
+) {
+    let w = ui.available_width().max(40.0);
+    let h = height.max(4.0);
+    let r = (h * 0.5).round() as u8;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(r), p.border_strong);
+    let clamped = progress_0_to_1.clamp(0.0, 1.0);
+    if clamped > 0.005 {
+        let fill_w = (rect.width() * clamped).max(h);
+        let fill_rect = egui::Rect::from_min_size(rect.min, Vec2::new(fill_w.min(rect.width()), h));
+        painter.rect_filled(fill_rect, CornerRadius::same(r), fill_col);
+    }
 }
 
 pub fn render_hero(ui: &mut egui::Ui, p: &Palette, eyebrow: &str, title: &str, desc: &str) {
@@ -114,20 +211,18 @@ pub fn render_format_grid(
                 if resp.clicked() {
                     *selected = key.to_string();
                 }
-                let bg = if is_sel {
-                    p.accent_soft
-                } else if resp.hovered() {
-                    p.bg_sidebar
-                } else {
-                    p.bg_card
-                };
-                let border = if is_sel || resp.hovered() { p.accent } else { p.border };
+                let card_id = ui.make_persistent_id(("fmt_card", key));
+                let sel_t = ui.ctx().animate_bool_with_time(card_id.with("s"), is_sel, 0.16);
+                let hov_t = ui.ctx().animate_bool_with_time(card_id.with("h"), resp.hovered(), 0.14);
+                let bg_base = theme::blend(p.bg_card, p.bg_sidebar, hov_t);
+                let bg = theme::blend(bg_base, p.accent_soft, sel_t);
+                let border = theme::blend(p.border, p.accent, sel_t.max(hov_t * 0.85));
                 let painter = ui.painter();
                 painter.rect(
                     rect,
                     CornerRadius::same(10),
                     bg,
-                    Stroke::new(if is_sel { 1.6_f32 } else { 1.0_f32 }, border),
+                    Stroke::new(1.0_f32 + 0.6_f32 * sel_t, border),
                     egui::StrokeKind::Inside,
                 );
                 // Radio circle indicator
@@ -361,25 +456,44 @@ pub fn nav_button(
     let w = ui.available_width();
     let is_collapse = icon_name == "collapse";
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), egui::Sense::click());
-    let bg = if active {
-        p.accent_soft
-    } else if resp.hovered() {
-        p.bg_card
-    } else if is_collapse {
+    let nid = ui.make_persistent_id(("nav_btn", icon_name, label));
+    let act_t = ui.ctx().animate_bool_with_time(nid.with("a"), active, 0.16);
+    let hov_t = ui.ctx().animate_bool_with_time(nid.with("h"), resp.hovered(), 0.14);
+    let base_bg = if is_collapse {
         Color32::from_rgba_unmultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 140)
     } else {
         Color32::TRANSPARENT
     };
-    let border = if active {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 120))
+    let bg = if active || act_t > 0.01 {
+        Color32::from_rgba_unmultiplied(
+            p.accent_soft.r(),
+            p.accent_soft.g(),
+            p.accent_soft.b(),
+            (p.accent_soft.a() as f32 * act_t) as u8,
+        )
+    } else if hov_t > 0.01 {
+        theme::blend(base_bg, p.bg_card, hov_t)
+    } else {
+        base_bg
+    };
+    let border = if active || act_t > 0.01 {
+        Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(
+                p.accent.r(),
+                p.accent.g(),
+                p.accent.b(),
+                (120.0 * act_t) as u8,
+            ),
+        )
     } else if is_collapse {
-        Stroke::new(1.0_f32, if resp.hovered() { p.accent } else { p.border_strong })
+        Stroke::new(1.0_f32, theme::blend(p.border_strong, p.accent, hov_t))
     } else {
         Stroke::NONE
     };
     let painter = ui.painter();
     painter.rect(rect, CornerRadius::same(18), bg, border, egui::StrokeKind::Inside);
-    let fg = if active { p.accent_title } else { p.text_primary };
+    let fg = theme::blend(p.text_primary, p.accent_title, act_t);
     if collapsed {
         paint_icon(painter, icon_name, rect.center(), 16.0, fg);
     } else {

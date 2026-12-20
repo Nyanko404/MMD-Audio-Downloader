@@ -6,9 +6,10 @@ use crate::ui::app::MmdApp;
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    render_card, render_format_grid, render_hero, render_primary_btn, styled_text_input,
+    render_card, render_format_grid, render_hero, render_icon_btn, render_primary_btn_with_icon,
+    styled_text_input,
 };
-use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Pos2, RichText, Stroke, Vec2};
 use std::path::PathBuf;
 use std::thread;
 
@@ -47,16 +48,16 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 let (ir, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
                 paint_icon(ui.painter(), "link", ir.center(), 15.0, p.text_secondary);
                 styled_text_input(ui, p, &mut app.dl_url, tr(lang, "dl.url_ph"), input_w);
-                if ui.add_sized([74.0, 36.0], egui::Button::new(tr(lang, "dl.paste_short"))).clicked() {
+                if render_icon_btn(ui, p, "clipboard", tr(lang, "dl.paste_short"), Vec2::new(76.0, 36.0), false) {
                     paste_dl = true;
                 }
-                if ui.add_sized([112.0, 36.0], egui::Button::new(tr(lang, "dl.batch"))).clicked() {
+                if render_icon_btn(ui, p, "list", tr(lang, "dl.batch"), Vec2::new(112.0, 36.0), false) {
                     app.dl_batch_mode = true;
                 }
                 let parse_btn = ui.add_enabled(
                     !app.dl_parsing,
                     egui::Button::new(
-                        RichText::new(if app.dl_parsing { "..." } else { tr(lang, "dl.parse") })
+                        RichText::new(if app.dl_parsing { "   ..." } else { "   " })
                             .color(Color32::WHITE)
                             .strong()
                             .size(12.5),
@@ -64,7 +65,16 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                     .fill(p.accent)
                     .stroke(Stroke::NONE)
                     .corner_radius(CornerRadius::same(10))
-                    .min_size(Vec2::new(100.0, 36.0)),
+                    .min_size(Vec2::new(104.0, 36.0)),
+                );
+                let plbl = if app.dl_parsing { "..." } else { tr(lang, "dl.parse") };
+                paint_icon(ui.painter(), "search", Pos2::new(parse_btn.rect.min.x + 18.0, parse_btn.rect.center().y), 13.0, Color32::WHITE);
+                ui.painter().text(
+                    Pos2::new(parse_btn.rect.min.x + 31.0, parse_btn.rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    plbl,
+                    egui::FontId::proportional(12.5),
+                    Color32::WHITE,
                 );
                 if parse_btn.clicked() {
                     start_parse = true;
@@ -225,7 +235,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         ui.horizontal(|ui| {
             ui.add_sized([76.0, 36.0], egui::Label::new(RichText::new(tr(lang, "common.save_dir")).color(p.text_secondary)));
             styled_text_input(ui, p, &mut app.cfg.output_dir, "", (inner - 194.0).max(160.0));
-            if ui.add_sized([102.0, 36.0], egui::Button::new(tr(lang, "common.browse_dir"))).clicked() {
+            if render_icon_btn(ui, p, "folder", tr(lang, "common.browse_dir"), Vec2::new(104.0, 36.0), false) {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     app.cfg.output_dir = dir.to_string_lossy().to_string();
                 }
@@ -234,7 +244,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
     });
 
     ui.add_space(8.0);
-    if render_primary_btn(ui, p, &format!("{} {}", tr(lang, "dl.cta_prefix"), app.dl_format), cw) {
+    if render_primary_btn_with_icon(ui, p, Some("download"), &format!("{} {}", tr(lang, "dl.cta_prefix"), app.dl_format), cw) {
         let is_audio = matches!(app.dl_format.as_str(), "WAV" | "MP3" | "FLAC" | "M4A" | "OGG" | "AAC");
         let mode = if app.dl_format == "WAV" {
             "mmd_wav"

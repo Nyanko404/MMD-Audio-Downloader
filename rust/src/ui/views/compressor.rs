@@ -5,7 +5,8 @@ use crate::ui::app::{media_exts, MmdApp};
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    render_card, render_hero, render_primary_btn, styled_slim_slider, styled_text_input,
+    render_card, render_hero, render_icon_btn, render_primary_btn_with_icon, styled_slim_slider,
+    styled_text_input,
 };
 use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, RichText, Stroke, Vec2};
 use std::path::PathBuf;
@@ -48,7 +49,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 ui.label(RichText::new(sub).color(p.text_muted).size(11.5));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if render_primary_btn(ui, p, tr(lang, "comp.pick"), 148.0) {
+                if render_primary_btn_with_icon(ui, p, Some("folder"), tr(lang, "comp.pick"), 148.0) {
                     pick_comp = true;
                 }
             });
@@ -292,7 +293,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         ui.horizontal(|ui| {
             ui.add_sized([76.0, 36.0], egui::Label::new(RichText::new(tr(lang, "common.save_dir")).color(p.text_secondary)));
             styled_text_input(ui, p, &mut app.cfg.output_dir, "", (inner - 194.0).max(160.0));
-            if ui.add_sized([102.0, 36.0], egui::Button::new(tr(lang, "common.browse_dir"))).clicked() {
+            if render_icon_btn(ui, p, "folder", tr(lang, "common.browse_dir"), Vec2::new(104.0, 36.0), false) {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     app.cfg.output_dir = dir.to_string_lossy().to_string();
                 }
@@ -301,7 +302,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
     });
 
     ui.add_space(8.0);
-    if render_primary_btn(ui, p, tr(lang, "comp.cta"), cw) {
+    if render_primary_btn_with_icon(ui, p, Some("compress"), tr(lang, "comp.cta"), cw) {
         if app.comp_file.trim().is_empty() {
             app.show_toast(tr(lang, "toast.need_file"), p.warning);
         } else {

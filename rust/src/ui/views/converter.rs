@@ -4,10 +4,10 @@ use crate::core::url_utils::format_bytes;
 use crate::ui::app::{media_exts, MmdApp};
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    render_card, render_dashed_dropzone, render_format_grid, render_hero, render_primary_btn,
-    styled_text_input,
+    render_card, render_dashed_dropzone, render_format_grid, render_hero, render_icon_btn,
+    render_primary_btn_with_icon, styled_text_input,
 };
-use eframe::egui::{self, Align, Layout, RichText};
+use eframe::egui::{self, Align, Layout, RichText, Vec2};
 use std::path::PathBuf;
 
 pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
@@ -38,7 +38,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
     // 2. Action Toolbar + Primary Convert Button
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        if ui.button(tr(lang, "conv.add_files")).clicked() {
+        if render_icon_btn(ui, p, "folder", tr(lang, "conv.add_files"), Vec2::new(100.0, 32.0), false) {
             if let Some(files) = rfd::FileDialog::new()
                 .add_filter("Media", media_exts())
                 .pick_files()
@@ -50,18 +50,19 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 }
             }
         }
-        if ui.button(tr(lang, "conv.add_folder")).clicked() {
+        if render_icon_btn(ui, p, "folder", tr(lang, "conv.add_folder"), Vec2::new(112.0, 32.0), false) {
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                 MmdApp::collect_media_in_folder(&dir, &mut app.conv_files);
             }
         }
-        if ui.button(tr(lang, "conv.clear")).clicked() {
+        if render_icon_btn(ui, p, "trash", tr(lang, "conv.clear"), Vec2::new(98.0, 32.0), false) {
             app.conv_files.clear();
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if render_primary_btn(
+            if render_primary_btn_with_icon(
                 ui,
                 p,
+                Some("play"),
                 &format!("{} ({})", tr(lang, "conv.cta_prefix"), app.conv_format),
                 220.0,
             ) {
@@ -194,7 +195,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         ui.horizontal(|ui| {
             ui.add_sized([76.0, 36.0], egui::Label::new(RichText::new(tr(lang, "common.save_dir")).color(p.text_secondary)));
             styled_text_input(ui, p, &mut app.cfg.output_dir, "", (inner - 194.0).max(160.0));
-            if ui.add_sized([102.0, 36.0], egui::Button::new(tr(lang, "common.browse_dir"))).clicked() {
+            if render_icon_btn(ui, p, "folder", tr(lang, "common.browse_dir"), Vec2::new(104.0, 36.0), false) {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     app.cfg.output_dir = dir.to_string_lossy().to_string();
                 }

@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -24,16 +24,34 @@ const GITHUB_YTDLP_NIGHTLY_API: &str =
     "https://api.github.com/repos/yt-dlp/yt-dlp-nightly-builds/releases/latest";
 const GITHUB_YTDLP_MASTER_API: &str =
     "https://api.github.com/repos/yt-dlp/yt-dlp-master-builds/releases/latest";
-const DESKTOP_UA: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 static JOB_COUNTER: AtomicU64 = AtomicU64::new(1);
+static JS_RUNTIME_CACHE: OnceLock<Option<&'static str>> = OnceLock::new();
 
 fn new_cmd(program: &str) -> Command {
     let mut cmd = Command::new(program);
+    cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
+}
+
+fn detect_js_runtime() -> Option<&'static str> {
+    *JS_RUNTIME_CACHE.get_or_init(|| {
+        for rt in ["deno", "node"] {
+            let ok = new_cmd(rt)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                return Some(rt);
+            }
+        }
+        None
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -254,17 +272,20 @@ pub fn parse_url(url: &str) -> Result<ParsedMediaInfo, String> {
         return Err("請輸入有效的網址".to_string());
     }
     let bin = find_ytdlp_binary();
+    let mut args = vec![
+        "--dump-single-json".to_string(),
+        "--no-warnings".to_string(),
+        "--flat-playlist".to_string(),
+        "--geo-bypass".to_string(),
+        "--no-cache-dir".to_string(),
+    ];
+    if let Some(rt) = detect_js_runtime() {
+        args.extend(["--js-runtimes".to_string(), rt.to_string()]);
+    }
+    args.push(clean_url);
+
     let out = new_cmd(&bin)
-        .args([
-            "--dump-single-json",
-            "--no-warnings",
-            "--flat-playlist",
-            "--geo-bypass",
-            "--no-cache-dir",
-            "--user-agent",
-            DESKTOP_UA,
-            &clean_url,
-        ])
+        .args(&args)
         .output()
         .map_err(|e| format!("無法執行 yt-dlp: {e}"))?;
 
@@ -303,6 +324,81 @@ impl Drop for TempDirGuard {
     }
 }
 
+fn run_ytdlp_attempt(
+    bin: &str,
+    base_args: &[String],
+    extra_args: &[String],
+    url: &str,
+    direct_mp4: bool,
+    cancel: &Arc<AtomicBool>,
+    on_progress: &dyn Fn(f32, &str),
+) -> Result<Option<String>, (bool, String)> {
+    let mut cmd = new_cmd(bin);
+    cmd.args(base_args)
+        .args(extra_args)
+        .arg(url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| (false, format!("無法啟動 yt-dlp: {e}")))?;
+
+    let stderr_handle = child.stderr.take().map(|se| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = String::new();
+            let mut se = se;
+            let _ = se.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    let mut captured_title: Option<String> = None;
+    let mut cancelled = false;
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                cancelled = true;
+                break;
+            }
+            if let Some(t) = line.strip_prefix("MMD_TITLE:") {
+                let trimmed = t.trim();
+                if !trimmed.is_empty() {
+                    captured_title = Some(trimmed.to_string());
+                }
+                continue;
+            }
+            if let Some(idx) = line.find('%') {
+                let prefix = &line[..idx];
+                if let Some(num_str) = prefix.split_whitespace().last() {
+                    if let Ok(pct) = num_str.parse::<f32>() {
+                        let scale = if direct_mp4 { 0.96 } else { 0.75 };
+                        on_progress(pct.clamp(0.0, 99.0) * scale, &format!("下載中 {pct:.1}%"));
+                    }
+                }
+            }
+        }
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| (false, format!("等待 yt-dlp 失敗: {e}")))?;
+    let err_txt = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if cancelled || cancel.load(Ordering::Relaxed) {
+        return Err((true, "已取消下載".to_string()));
+    }
+    if !status.success() {
+        return Err((false, err_txt));
+    }
+    Ok(captured_title)
+}
+
 pub fn download_and_convert(
     ffmpeg: &FFmpegEngine,
     url: &str,
@@ -317,15 +413,15 @@ pub fn download_and_convert(
     fs::create_dir_all(output_dir).map_err(|e| format!("建立輸出目錄失敗: {e}"))?;
 
     let job_id = JOB_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp_dir = output_dir
-        .join(".tmp_downloads_rs")
+    let temp_dir = std::env::temp_dir()
+        .join("mmd_audio_dl_rs")
         .join(format!("job_{}_{}", std::process::id(), job_id));
     fs::create_dir_all(&temp_dir).map_err(|e| format!("建立任務暫存目錄失敗: {e}"))?;
     let _guard = TempDirGuard(temp_dir.clone());
 
     let bin = find_ytdlp_binary();
     let template = temp_dir
-        .join("%(title).80s.%(id)s.%(ext)s")
+        .join("%(id)s.%(ext)s")
         .to_string_lossy()
         .to_string();
 
@@ -335,8 +431,6 @@ pub fn download_and_convert(
         "--no-playlist".to_string(),
         "--concurrent-fragments".to_string(),
         "8".to_string(),
-        "--http-chunk-size".to_string(),
-        "10M".to_string(),
         "--buffer-size".to_string(),
         "64K".to_string(),
         "--continue".to_string(),
@@ -351,14 +445,16 @@ pub fn download_and_convert(
         "--socket-timeout".to_string(),
         "30".to_string(),
         "--no-mtime".to_string(),
-        "--windows-filenames".to_string(),
-        "--user-agent".to_string(),
-        DESKTOP_UA.to_string(),
+        "--print".to_string(),
+        "before_dl:MMD_TITLE:%(title)s".to_string(),
         "--ffmpeg-location".to_string(),
         ffmpeg.ffmpeg_path.clone(),
         "-o".to_string(),
         template,
     ];
+    if let Some(rt) = detect_js_runtime() {
+        args.extend(["--js-runtimes".to_string(), rt.to_string()]);
+    }
 
     let fmt_upper = convert_opts.target_format.to_ascii_uppercase();
     let max_h: Option<u32> = convert_opts.resolution.parse::<u32>().ok();
@@ -408,57 +504,41 @@ pub fn download_and_convert(
             "mkv".to_string(),
         ]);
     }
-    args.push(clean_url);
 
-    let mut child = new_cmd(&bin)
-        .args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("無法啟動 yt-dlp: {e}"))?;
-
-    let stderr_handle = child.stderr.take().map(|se| {
-        std::thread::spawn(move || {
-            use std::io::Read;
-            let mut buf = String::new();
-            let mut se = se;
-            let _ = se.read_to_string(&mut buf);
-            buf
-        })
-    });
-
-    let mut cancelled = false;
-    if let Some(stdout) = child.stdout.take() {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines().map_while(Result::ok) {
-            if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                cancelled = true;
-                break;
-            }
-            if let Some(idx) = line.find('%') {
-                let prefix = &line[..idx];
-                if let Some(num_str) = prefix.split_whitespace().last() {
-                    if let Ok(pct) = num_str.parse::<f32>() {
-                        let scale = if direct_mp4 { 0.96 } else { 0.75 };
-                        on_progress(pct.clamp(0.0, 99.0) * scale, &format!("下載中 {pct:.1}%"));
-                    }
+    let first = run_ytdlp_attempt(&bin, &args, &[], &clean_url, direct_mp4, cancel, on_progress);
+    let captured_title = match first {
+        Ok(title) => title,
+        Err((true, msg)) => return Err(msg),
+        Err((false, err_txt)) => {
+            let err_lower = err_txt.to_ascii_lowercase();
+            let url_lower = clean_url.to_ascii_lowercase();
+            let is_yt = url_lower.contains("youtube.com") || url_lower.contains("youtu.be");
+            let is_403 = err_lower.contains("403") || err_lower.contains("forbidden");
+            if is_yt && is_403 && !cancel.load(Ordering::Relaxed) {
+                on_progress(5.0, "偵測到 403，正切換備用通道重試...");
+                let fallback_args = vec![
+                    "--extractor-args".to_string(),
+                    "youtube:player_client=android_vr,web,tv".to_string(),
+                    "--force-ipv4".to_string(),
+                ];
+                match run_ytdlp_attempt(
+                    &bin,
+                    &args,
+                    &fallback_args,
+                    &clean_url,
+                    direct_mp4,
+                    cancel,
+                    on_progress,
+                ) {
+                    Ok(title) => title,
+                    Err((true, msg)) => return Err(msg),
+                    Err((false, err2)) => return Err(translate_download_error(&err2)),
                 }
+            } else {
+                return Err(translate_download_error(&err_txt));
             }
         }
-    }
-
-    let status = child.wait().map_err(|e| format!("等待 yt-dlp 失敗: {e}"))?;
-    let err_txt = stderr_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-
-    if cancelled || cancel.load(Ordering::Relaxed) {
-        return Err("已取消下載".to_string());
-    }
-    if !status.success() {
-        return Err(translate_download_error(&err_txt));
-    }
+    };
 
     // Locate the largest valid media file inside this job's isolated temp directory
     const IGNORED_EXTS: &[&str] = &[
@@ -478,9 +558,10 @@ pub fn download_and_convert(
         .max_by_key(|p| p.metadata().map(|m| m.len()).unwrap_or(0))
         .ok_or_else(|| "下載完成但找不到輸出檔案".to_string())?;
 
-    let raw_stem = downloaded
-        .file_stem()
-        .and_then(|s| s.to_str())
+    let raw_stem = captured_title
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| downloaded.file_stem().and_then(|s| s.to_str()))
         .unwrap_or("media");
     let clean_stem = sanitize_filename(raw_stem);
     let ext = if mode == "mmd_wav" {
