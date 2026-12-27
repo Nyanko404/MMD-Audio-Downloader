@@ -5,7 +5,7 @@ use crate::ui::app::{media_exts, MmdApp};
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
     render_card, render_dashed_dropzone, render_format_grid, render_hero, render_icon_btn,
-    render_primary_btn_with_icon, styled_text_input,
+    render_primary_btn_with_icon, styled_checkbox, styled_dropdown, styled_text_input,
 };
 use eframe::egui::{self, Align, Layout, RichText, Vec2};
 use std::path::PathBuf;
@@ -145,46 +145,39 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         ui.horizontal(|ui| {
             if matches!(app.conv_format.as_str(), "MP4" | "MKV" | "MOV" | "WEBM" | "AVI") {
                 ui.label(RichText::new(tr(lang, "lbl.resolution")).color(p.text_secondary));
-                let res_lbl = if app.conv_res == "original" { tr(lang, "opt.original") } else { app.conv_res.as_str() };
-                egui::ComboBox::from_id_salt("conv_res")
-                    .width(120.0)
-                    .selected_text(res_lbl)
-                    .show_ui(ui, |ui| {
-                        for r in ["original", "2160", "1440", "1080", "720", "480"] {
-                            let lbl = if r == "original" { tr(lang, "opt.original") } else { r };
-                            ui.selectable_value(&mut app.conv_res, r.to_string(), lbl);
-                        }
-                    });
+                let orig_l = tr(lang, "opt.original");
+                let res_opts = [
+                    ("original".to_string(), orig_l),
+                    ("2160".to_string(), "2160p"),
+                    ("1440".to_string(), "1440p"),
+                    ("1080".to_string(), "1080p"),
+                    ("720".to_string(), "720p"),
+                    ("480".to_string(), "480p"),
+                ];
+                styled_dropdown(ui, p, "conv_res", &mut app.conv_res, &res_opts, 145.0, false);
+
                 ui.label(RichText::new(tr(lang, "lbl.codec")).color(p.text_secondary));
-                let vc_list: &[&str] = match app.conv_format.as_str() {
-                    "AVI" => &["utvideo", "rawvideo"],
-                    "MOV" => &["h264", "prores"],
-                    "WEBM" => &["vp9", "av1"],
-                    _ => &["h264", "hevc", "av1"],
+                let vc_opts: Vec<(String, &str)> = match app.conv_format.as_str() {
+                    "AVI" => vec![("utvideo".into(), "UtVideo"), ("rawvideo".into(), "Raw RGB24")],
+                    "MOV" => vec![("h264".into(), "H.264"), ("prores".into(), "ProRes 422")],
+                    "WEBM" => vec![("vp9".into(), "VP9"), ("av1".into(), "AV1")],
+                    _ => vec![("h264".into(), "H.264"), ("hevc".into(), "HEVC"), ("av1".into(), "AV1")],
                 };
-                egui::ComboBox::from_id_salt("conv_vc")
-                    .width(120.0)
-                    .selected_text(&app.conv_vcodec)
-                    .show_ui(ui, |ui| {
-                        for c in vc_list {
-                            ui.selectable_value(&mut app.conv_vcodec, (*c).to_string(), *c);
-                        }
-                    });
+                styled_dropdown(ui, p, "conv_vc", &mut app.conv_vcodec, &vc_opts, 145.0, false);
             } else {
                 ui.label(RichText::new(tr(lang, "lbl.quality")).color(p.text_secondary));
-                let q_lbl = if app.conv_quality == "best" { tr(lang, "opt.best") } else { app.conv_quality.as_str() };
-                egui::ComboBox::from_id_salt("conv_q")
-                    .width(120.0)
-                    .selected_text(q_lbl)
-                    .show_ui(ui, |ui| {
-                        for q in ["best", "320k", "256k", "192k", "128k"] {
-                            let lbl = if q == "best" { tr(lang, "opt.best") } else { q };
-                            ui.selectable_value(&mut app.conv_quality, q.to_string(), lbl);
-                        }
-                    });
+                let best_l = tr(lang, "opt.best");
+                let q_opts = [
+                    ("best".to_string(), best_l),
+                    ("320k".to_string(), "320 kbps"),
+                    ("256k".to_string(), "256 kbps"),
+                    ("192k".to_string(), "192 kbps"),
+                    ("128k".to_string(), "128 kbps"),
+                ];
+                styled_dropdown(ui, p, "conv_q", &mut app.conv_quality, &q_opts, 145.0, false);
             }
             if app.conv_format == "AVI" {
-                ui.checkbox(&mut app.conv_export_wav, tr(lang, "lbl.mmd_wav_companion"));
+                styled_checkbox(ui, p, &mut app.conv_export_wav, tr(lang, "lbl.mmd_wav_companion"));
             }
         });
     });

@@ -7,7 +7,7 @@ use crate::ui::theme::Palette;
 use crate::ui::widgets::{
     render_badge_pill, render_card, render_hero, render_icon_btn, render_slim_progress_bar,
 };
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Stroke, Vec2};
 use std::path::PathBuf;
 
 pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
@@ -71,15 +71,42 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             (3, "tasks.failed"),
         ] {
             let active = app.task_filter == idx;
-            let btn = egui::Button::new(
-                RichText::new(tr(lang, key))
-                    .color(if active { Color32::WHITE } else { p.text_primary })
-                    .size(12.0),
-            )
-            .fill(if active { p.accent } else { p.bg_card })
-            .stroke(Stroke::new(1.0_f32, if active { p.accent } else { p.border }))
-            .corner_radius(CornerRadius::same(16));
-            if ui.add_sized([92.0, 28.0], btn).clicked() {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(98.0, 30.0), egui::Sense::click());
+            let fid = egui::Id::new(("tf_pill", idx));
+            let act_t = ui.ctx().animate_bool_with_time(fid.with("a"), active, 0.14);
+            let hov_t = ui.ctx().animate_bool_with_time(fid.with("h"), resp.hovered(), 0.12);
+            let press_t = ui.ctx().animate_bool_with_time(fid.with("p"), resp.is_pointer_button_down_on(), 0.08);
+            let fill = crate::ui::theme::blend(
+                crate::ui::theme::blend(p.bg_card, p.bg_hover, hov_t),
+                p.accent,
+                act_t,
+            );
+            let border = crate::ui::theme::blend(
+                crate::ui::theme::blend(p.border, p.border_strong, hov_t),
+                p.accent,
+                act_t,
+            );
+            let radius = (16.0 - 6.0 * press_t).round() as u8;
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(radius),
+                fill,
+                Stroke::new(1.0_f32, border),
+                egui::StrokeKind::Inside,
+            );
+            let fg = if active || act_t > 0.5 {
+                p.accent_text
+            } else {
+                crate::ui::theme::blend(p.text_secondary, p.text_primary, hov_t)
+            };
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                tr(lang, key),
+                egui::FontId::proportional(12.5),
+                fg,
+            );
+            if resp.clicked() {
                 app.task_filter = idx;
             }
         }
@@ -150,7 +177,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             let anim_prog = ui
                 .ctx()
                 .animate_value_with_time(egui::Id::new(("tp", t.id)), t.progress / 100.0, 0.16);
-            render_slim_progress_bar(ui, p, anim_prog, bar_col, 6.0);
+            render_slim_progress_bar(ui, p, anim_prog, bar_col, 8.0);
 
             ui.add_space(4.0);
             ui.horizontal(|ui| {

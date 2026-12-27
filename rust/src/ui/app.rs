@@ -9,7 +9,7 @@ use crate::ui::audio_player::AudioPreviewPlayer;
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::{self, apply_visuals, display_font, load_cjk_fonts, resolve_is_dark};
 use crate::ui::views;
-use crate::ui::widgets::nav_button;
+use crate::ui::widgets::{nav_button, render_icon_btn, styled_dropdown};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2,
 };
@@ -118,13 +118,18 @@ pub struct MmdApp {
     last_dark_titlebar: Option<bool>,
     brand_tex: Option<egui::TextureHandle>,
     prev_view: ActiveView,
+    view_dir: f32,
     view_anim_start: Instant,
+    sidebar_anim_from: f32,
+    sidebar_anim_target: f32,
+    sidebar_anim_start: Instant,
 }
 
 impl MmdApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         load_cjk_fonts(&cc.egui_ctx);
         let cfg = load_config();
+        let init_side_w = if cfg.sidebar_collapsed { 68.0 } else { 216.0 };
         let init_dark = resolve_is_dark(&cfg.theme_mode);
         cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if init_dark {
             egui::SystemTheme::Dark
@@ -248,7 +253,11 @@ impl MmdApp {
             last_dark_titlebar: None,
             brand_tex,
             prev_view: ActiveView::MmdWav,
-            view_anim_start: Instant::now(),
+            view_dir: 1.0,
+            view_anim_start: Instant::now() - std::time::Duration::from_secs(1),
+            sidebar_anim_from: init_side_w,
+            sidebar_anim_target: init_side_w,
+            sidebar_anim_start: Instant::now() - std::time::Duration::from_secs(1),
         }
     }
 
@@ -404,18 +413,18 @@ impl eframe::App for MmdApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(120));
         }
 
-        // Top Header Bar (matching original Python app)
+        // Top Header Bar (matching original Python MainWindow 54px header)
         egui::TopBottomPanel::top("header")
-            .exact_height(52.0)
+            .exact_height(54.0)
             .frame(
                 Frame::new()
-                    .fill(p.bg_sidebar)
+                    .fill(p.bg_header)
                     .stroke(Stroke::new(1.0_f32, p.border))
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
+                    .inner_margin(egui::Margin::symmetric(20, 8)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let (br, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
+                    let (br, _) = ui.allocate_exact_size(Vec2::splat(30.0), egui::Sense::hover());
                     if let Some(tex) = &self.brand_tex {
                         ui.painter().image(
                             tex.id(),
@@ -424,47 +433,49 @@ impl eframe::App for MmdApp {
                             Color32::WHITE,
                         );
                     } else {
-                        paint_icon(ui.painter(), "brand", br.center(), 24.0, p.accent);
+                        paint_icon(ui.painter(), "brand", br.center(), 26.0, p.accent);
                     }
                     ui.label(
                         RichText::new("MMD AUDIO DOWNLOADER")
-                            .font(display_font(17.0))
+                            .font(display_font(20.0))
                             .color(p.text_primary),
                     );
-                    ui.label(RichText::new(format!("/  {}", tr(self.lang, "app.subtitle"))).color(p.text_muted).size(11.5));
+                    ui.label(
+                        RichText::new("/")
+                            .font(display_font(16.0))
+                            .color(p.accent_title),
+                    );
+                    ui.label(
+                        RichText::new(tr(self.lang, "app.subtitle"))
+                            .color(p.text_secondary)
+                            .size(12.0),
+                    );
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let pill_bg = if dark {
-                            Color32::from_rgb(0x20, 0x1E, 0x1D)
-                        } else {
-                            p.bg_card
-                        };
-                        let sb = ui.add(
-                            egui::Button::new(format!("   {}", tr(self.lang, "nav.settings")))
-                                .fill(pill_bg)
-                                .stroke(Stroke::new(1.0_f32, p.border_strong))
-                                .corner_radius(CornerRadius::same(18))
-                                .min_size(Vec2::new(88.0, 32.0)),
-                        );
-                        paint_icon(ui.painter(), "settings", Pos2::new(sb.rect.min.x + 14.0, sb.rect.center().y), 12.0, p.text_primary);
-                        if sb.clicked() {
+                        if render_icon_btn(
+                            ui,
+                            &p,
+                            "settings",
+                            tr(self.lang, "nav.settings"),
+                            Vec2::new(94.0, 34.0),
+                            true,
+                        ) {
                             self.view = ActiveView::Settings;
                         }
 
-                        let theme_lbl = match self.cfg.theme_mode.as_str() {
-                            "light" => tr(self.lang, "theme.light"),
-                            "system" => tr(self.lang, "theme.system"),
-                            _ => tr(self.lang, "theme.dark"),
+                        let (theme_icon, theme_lbl) = match self.cfg.theme_mode.as_str() {
+                            "light" => ("sun", tr(self.lang, "theme.light")),
+                            "system" => ("monitor", tr(self.lang, "theme.system")),
+                            _ => ("moon", tr(self.lang, "theme.dark")),
                         };
-                        let tb = ui.add(
-                            egui::Button::new(format!("   {theme_lbl}"))
-                                .fill(pill_bg)
-                                .stroke(Stroke::new(1.0_f32, p.border_strong))
-                                .corner_radius(CornerRadius::same(18))
-                                .min_size(Vec2::new(98.0, 32.0)),
-                        );
-                        paint_icon(ui.painter(), if dark { "moon" } else { "sun" }, Pos2::new(tb.rect.min.x + 14.0, tb.rect.center().y), 12.0, p.text_primary);
-                        if tb.clicked() {
+                        if render_icon_btn(
+                            ui,
+                            &p,
+                            theme_icon,
+                            theme_lbl,
+                            Vec2::new(112.0, 34.0),
+                            true,
+                        ) {
                             self.cfg.theme_mode = match self.cfg.theme_mode.as_str() {
                                 "dark" => "light",
                                 "light" => "system",
@@ -474,32 +485,57 @@ impl eframe::App for MmdApp {
                             let _ = save_config(&self.cfg);
                         }
 
-                        egui::ComboBox::from_id_salt("top_lang")
-                            .width(108.0)
-                            .selected_text(self.lang.label())
-                            .show_ui(ui, |ui| {
-                                for l in Lang::ALL {
-                                    if ui.selectable_value(&mut self.lang, l, l.label()).changed() {
-                                        self.cfg.language = l.code().to_string();
-                                        let _ = save_config(&self.cfg);
-                                    }
-                                }
-                            });
+                        let lang_opts: Vec<(Lang, &str)> =
+                            Lang::ALL.iter().map(|&l| (l, l.label())).collect();
+                        if styled_dropdown(
+                            ui,
+                            &p,
+                            "header_lang",
+                            &mut self.lang,
+                            &lang_opts,
+                            116.0,
+                            true,
+                        ) {
+                            self.cfg.language = self.lang.code().to_string();
+                            let _ = save_config(&self.cfg);
+                        }
+                        let (gr, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), "globe", gr.center(), 15.0, p.text_secondary);
                     });
                 });
             });
 
-        // Left Collapsible Sidebar (smooth 60fps width animation)
-        let target_side_w = if self.cfg.sidebar_collapsed { 62.0 } else { 210.0 };
-        let side_w = ctx.animate_value_with_time(egui::Id::new("sidebar_w"), target_side_w, 0.22);
-        let draw_collapsed = side_w < 130.0;
+        // Left Collapsible Sidebar (exact 216px / 68px with OutBack(0.45) 260ms spring!)
+        let target_side_w = if self.cfg.sidebar_collapsed {
+            68.0
+        } else {
+            216.0
+        };
+        if (target_side_w - self.sidebar_anim_target).abs() > 0.5 {
+            let cur_t = (self.sidebar_anim_start.elapsed().as_secs_f32() / 0.26).clamp(0.0, 1.0);
+            let cur_w = self.sidebar_anim_from
+                + (self.sidebar_anim_target - self.sidebar_anim_from)
+                    * theme::ease_out_back(cur_t, 0.45);
+            self.sidebar_anim_from = cur_w;
+            self.sidebar_anim_target = target_side_w;
+            self.sidebar_anim_start = Instant::now();
+        }
+        let sb_t = (self.sidebar_anim_start.elapsed().as_secs_f32() / 0.26).clamp(0.0, 1.0);
+        let side_w = (self.sidebar_anim_from
+            + (self.sidebar_anim_target - self.sidebar_anim_from)
+                * theme::ease_out_back(sb_t, 0.45))
+        .clamp(60.0, 232.0);
+        if sb_t < 1.0 {
+            ctx.request_repaint();
+        }
+        let draw_collapsed = side_w < 138.0;
         egui::SidePanel::left("sidebar")
             .exact_width(side_w)
             .frame(
                 Frame::new()
                     .fill(p.bg_sidebar)
                     .stroke(Stroke::new(1.0_f32, p.border))
-                    .inner_margin(egui::Margin::same(10)),
+                    .inner_margin(egui::Margin::symmetric(12, 16)),
             )
             .show(ctx, |ui| {
                 if nav_button(ui, &p, "collapse", tr(self.lang, "nav.collapse"), false, draw_collapsed) {
@@ -520,19 +556,19 @@ impl eframe::App for MmdApp {
                     if nav_button(ui, &p, icon, tr(self.lang, key), self.view == target, draw_collapsed) {
                         self.view = target;
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                 }
 
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                     if !draw_collapsed {
                         ui.add_space(4.0);
-                        ui.label(RichText::new("16-bit PCM WAV Engine").color(p.text_muted).size(10.5));
+                        ui.label(RichText::new("16-bit PCM WAV Engine").color(p.text_muted).size(11.0));
                         ui.label(
                             RichText::new("MMD STUDIO · v2.5.5")
                                 .font(display_font(12.5))
                                 .color(p.text_secondary),
                         );
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         let (lr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
                         ui.painter().line_segment(
                             [Pos2::new(lr.min.x, lr.center().y), Pos2::new(lr.max.x, lr.center().y)],
@@ -542,14 +578,30 @@ impl eframe::App for MmdApp {
                 });
             });
 
-        // Track view switch for smooth slide-up entrance animation
+        // Directional Shared-Axis Y + Fade (OutBack 0.55, 260ms matching AnimatedStackedWidget)
+        let view_idx = |v: ActiveView| -> i32 {
+            match v {
+                ActiveView::MmdWav => 0,
+                ActiveView::Download => 1,
+                ActiveView::Converter => 2,
+                ActiveView::Compressor => 3,
+                ActiveView::Tasks => 4,
+                ActiveView::Settings => 5,
+            }
+        };
         if self.view != self.prev_view {
+            self.view_dir = if view_idx(self.view) >= view_idx(self.prev_view) {
+                1.0
+            } else {
+                -1.0
+            };
             self.prev_view = self.view;
             self.view_anim_start = Instant::now();
         }
-        let anim_t = (self.view_anim_start.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - anim_t).powi(3);
-        let slide_y = (1.0 - ease) * 12.0;
+        let anim_t = (self.view_anim_start.elapsed().as_secs_f32() / 0.26).clamp(0.0, 1.0);
+        let ease_pos = theme::ease_out_back(anim_t, 0.55);
+        let fade_ease = theme::ease_out_cubic(anim_t);
+        let slide_y = ((1.0 - ease_pos) * 22.0 * self.view_dir).max(-16.0);
         if anim_t < 1.0 {
             ctx.request_repaint();
         }
@@ -558,11 +610,12 @@ impl eframe::App for MmdApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.bg_window).inner_margin(egui::Margin::same(24)))
             .show(ctx, |ui| {
+                let panel_rect = ui.max_rect();
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     let avail = ui.max_rect().width();
                     let cw = avail.min(1040.0).max(400.0);
                     let pad = ((avail - cw) * 0.5).max(0.0);
-                    ui.add_space(slide_y);
+                    ui.add_space(slide_y.max(0.0));
                     ui.horizontal(|ui| {
                         ui.add_space(pad);
                         ui.vertical(|ui| {
@@ -578,39 +631,113 @@ impl eframe::App for MmdApp {
                         });
                     });
                 });
+                // Smooth fade-in veil over incoming view (matching QGraphicsOpacityEffect)
+                if fade_ease < 0.995 {
+                    let a = ((1.0 - fade_ease) * 210.0) as u8;
+                    ui.painter().rect_filled(
+                        panel_rect,
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(
+                            p.bg_window.r(),
+                            p.bg_window.g(),
+                            p.bg_window.b(),
+                            a,
+                        ),
+                    );
+                }
             });
 
-        // Task Detail Modal Dialog
+        // Styled Task Detail Modal Dialog with dimmed backdrop scrim
         if let Some(task) = self.detail_task.clone() {
             let mut close_dlg = false;
-            egui::Window::new(format!("{} — {}", tr(self.lang, "tasks.detail"), task.title))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            let screen = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("modal_scrim"))
+                .order(egui::Order::Middle)
+                .fixed_pos(screen.min)
                 .show(ctx, |ui| {
-                    ui.set_width(480.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "{}: {}  |  {}: {}",
-                            tr(self.lang, "modal.type"),
-                            task.kind,
-                            tr(self.lang, "modal.format"),
-                            task.target_format
-                        ))
-                        .strong(),
+                    let (_, sr) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                    ui.painter().rect_filled(
+                        screen,
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 120),
                     );
-                    ui.label(format!("{}: {}", tr(self.lang, "modal.source"), task.source));
-                    ui.label(format!("{}: {}", tr(self.lang, "modal.created"), task.created_at));
-                    if let Some(out) = &task.output_file {
-                        ui.label(format!("{}: {}", tr(self.lang, "modal.output"), out.display()));
-                    }
-                    ui.separator();
-                    ui.label(RichText::new(&task.message).color(p.text_secondary));
-                    ui.add_space(8.0);
-                    if ui.button(tr(self.lang, "common.close")).clicked() {
+                    if sr.clicked() {
                         close_dlg = true;
                     }
                 });
+            egui::Area::new(egui::Id::new("modal_card"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(p.bg_card)
+                        .stroke(Stroke::new(1.0_f32, p.border_strong))
+                        .corner_radius(CornerRadius::same(20))
+                        .inner_margin(egui::Margin::same(22))
+                        .shadow(egui::Shadow {
+                            offset: [0, 10],
+                            blur: 28,
+                            spread: 0,
+                            color: Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(500.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} — {}",
+                                    tr(self.lang, "tasks.detail"),
+                                    task.title
+                                ))
+                                .color(p.text_primary)
+                                .strong()
+                                .size(15.5),
+                            );
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}: {}  |  {}: {}",
+                                    tr(self.lang, "modal.type"),
+                                    task.kind,
+                                    tr(self.lang, "modal.format"),
+                                    task.target_format
+                                ))
+                                .color(p.accent_title)
+                                .strong(),
+                            );
+                            ui.label(format!("{}: {}", tr(self.lang, "modal.source"), task.source));
+                            ui.label(format!("{}: {}", tr(self.lang, "modal.created"), task.created_at));
+                            if let Some(out) = &task.output_file {
+                                ui.label(format!("{}: {}", tr(self.lang, "modal.output"), out.display()));
+                            }
+                            ui.add_space(6.0);
+                            let (lr, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 1.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(lr.min.x, lr.center().y), Pos2::new(lr.max.x, lr.center().y)],
+                                Stroke::new(1.0_f32, p.border),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(&task.message).color(p.text_secondary));
+                            ui.add_space(12.0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if render_icon_btn(
+                                    ui,
+                                    &p,
+                                    "check",
+                                    tr(self.lang, "common.close"),
+                                    Vec2::new(96.0, 34.0),
+                                    true,
+                                ) {
+                                    close_dlg = true;
+                                }
+                            });
+                        });
+                });
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close_dlg = true;
+            }
             if close_dlg {
                 self.detail_task = None;
             }

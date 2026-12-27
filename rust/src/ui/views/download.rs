@@ -7,7 +7,7 @@ use crate::ui::icons::paint_icon;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
     render_card, render_format_grid, render_hero, render_icon_btn, render_primary_btn_with_icon,
-    styled_text_input,
+    styled_checkbox, styled_dropdown, styled_text_input,
 };
 use eframe::egui::{self, Color32, CornerRadius, Pos2, RichText, Stroke, Vec2};
 use std::path::PathBuf;
@@ -171,55 +171,43 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             .show(ui, |ui| {
                 if is_video {
                     ui.label(RichText::new(tr(lang, "lbl.resolution")).color(p.text_secondary));
-                    let res_lbl = if app.dl_res == "best" { tr(lang, "opt.best") } else { app.dl_res.as_str() };
-                    egui::ComboBox::from_id_salt("dl_res")
-                        .width(150.0)
-                        .selected_text(res_lbl)
-                        .show_ui(ui, |ui| {
-                            for r in ["best", "2160", "1440", "1080", "720", "480"] {
-                                let lbl = if r == "best" { tr(lang, "opt.best") } else { r };
-                                ui.selectable_value(&mut app.dl_res, r.to_string(), lbl);
-                            }
-                        });
+                    let best_l = tr(lang, "opt.best");
+                    let res_opts = [
+                        ("best".to_string(), best_l),
+                        ("2160".to_string(), "2160p (4K)"),
+                        ("1440".to_string(), "1440p (2K)"),
+                        ("1080".to_string(), "1080p"),
+                        ("720".to_string(), "720p"),
+                        ("480".to_string(), "480p"),
+                    ];
+                    styled_dropdown(ui, p, "dl_res", &mut app.dl_res, &res_opts, 160.0, false);
+
                     ui.label(RichText::new(tr(lang, "lbl.codec")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("dl_vc")
-                        .width(150.0)
-                        .selected_text(&app.dl_vcodec)
-                        .show_ui(ui, |ui| {
-                            let list: &[&str] = match app.dl_format.as_str() {
-                                "AVI" => &["utvideo", "rawvideo"],
-                                "MOV" => &["h264", "prores"],
-                                "WEBM" => &["vp9", "av1"],
-                                _ => &["h264", "hevc", "av1"],
-                            };
-                            for c in list {
-                                ui.selectable_value(&mut app.dl_vcodec, (*c).to_string(), *c);
-                            }
-                        });
+                    let vc_opts: Vec<(String, &str)> = match app.dl_format.as_str() {
+                        "AVI" => vec![("utvideo".into(), "UtVideo"), ("rawvideo".into(), "Raw RGB24")],
+                        "MOV" => vec![("h264".into(), "H.264"), ("prores".into(), "ProRes 422")],
+                        "WEBM" => vec![("vp9".into(), "VP9"), ("av1".into(), "AV1")],
+                        _ => vec![("h264".into(), "H.264"), ("hevc".into(), "HEVC (H.265)"), ("av1".into(), "AV1")],
+                    };
+                    styled_dropdown(ui, p, "dl_vc", &mut app.dl_vcodec, &vc_opts, 160.0, false);
                     ui.end_row();
                 }
                 ui.label(RichText::new(tr(lang, if is_video { "lbl.audio_bitrate" } else { "lbl.quality" })).color(p.text_secondary));
-                let q_lbl = if app.dl_quality == "best" { tr(lang, "opt.best") } else { app.dl_quality.as_str() };
-                egui::ComboBox::from_id_salt("dl_q")
-                    .width(150.0)
-                    .selected_text(q_lbl)
-                    .show_ui(ui, |ui| {
-                        for q in ["best", "320k", "256k", "192k", "128k"] {
-                            let lbl = if q == "best" { tr(lang, "opt.best") } else { q };
-                            ui.selectable_value(&mut app.dl_quality, q.to_string(), lbl);
-                        }
-                    });
+                let best_l = tr(lang, "opt.best");
+                let q_opts = [
+                    ("best".to_string(), best_l),
+                    ("320k".to_string(), "320 kbps"),
+                    ("256k".to_string(), "256 kbps"),
+                    ("192k".to_string(), "192 kbps"),
+                    ("128k".to_string(), "128 kbps"),
+                ];
+                styled_dropdown(ui, p, "dl_q", &mut app.dl_quality, &q_opts, 160.0, false);
                 if app.dl_format == "AVI" {
-                    ui.checkbox(&mut app.dl_export_wav, tr(lang, "lbl.mmd_wav_companion"));
+                    styled_checkbox(ui, p, &mut app.dl_export_wav, tr(lang, "lbl.mmd_wav_companion"));
                 } else if app.dl_format == "OGG" {
                     ui.label(RichText::new(tr(lang, "lbl.codec")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("dl_ac")
-                        .width(150.0)
-                        .selected_text(&app.dl_acodec)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut app.dl_acodec, "opus".to_string(), "opus");
-                            ui.selectable_value(&mut app.dl_acodec, "vorbis".to_string(), "vorbis");
-                        });
+                    let ac_opts = [("opus".to_string(), "Opus"), ("vorbis".to_string(), "Vorbis")];
+                    styled_dropdown(ui, p, "dl_ac", &mut app.dl_acodec, &ac_opts, 160.0, false);
                 } else if app.dl_format == "WAV" {
                     ui.label(RichText::new(tr(lang, "lbl.spec")).color(p.text_secondary));
                     ui.label(RichText::new("16-bit · 44.1kHz (MMD)").color(p.accent_title));

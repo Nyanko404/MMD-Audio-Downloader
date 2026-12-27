@@ -201,6 +201,65 @@ pub fn paint_icon(painter: &Painter, name: &str, center: Pos2, size: f32, color:
                 painter.line_segment([Pos2::new(center.x - r * 0.28, center.y + dy), Pos2::new(center.x + r * 0.82, center.y + dy)], s);
             }
         }
+        "globe" => {
+            painter.circle_stroke(center, r * 0.85, s);
+            painter.line_segment([Pos2::new(center.x - r * 0.82, center.y), Pos2::new(center.x + r * 0.82, center.y)], s);
+            let rx = r * 0.42;
+            let ry = r * 0.84;
+            let pts_l: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / 10.0) * std::f32::consts::PI;
+                    Pos2::new(center.x - a.cos() * rx, center.y + a.sin() * ry)
+                })
+                .collect();
+            let pts_r: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + (i as f32 / 10.0) * std::f32::consts::PI;
+                    Pos2::new(center.x + a.cos() * rx, center.y + a.sin() * ry)
+                })
+                .collect();
+            painter.add(egui::Shape::line(pts_l, s));
+            painter.add(egui::Shape::line(pts_r, s));
+        }
+        "music" => {
+            painter.circle_filled(Pos2::new(center.x - r * 0.35, center.y + r * 0.55), r * 0.28, color);
+            painter.circle_filled(Pos2::new(center.x + r * 0.48, center.y + r * 0.38), r * 0.28, color);
+            painter.line_segment([Pos2::new(center.x - r * 0.12, center.y + r * 0.5), Pos2::new(center.x - r * 0.12, center.y - r * 0.65)], s);
+            painter.line_segment([Pos2::new(center.x + r * 0.71, center.y + r * 0.34), Pos2::new(center.x + r * 0.71, center.y - r * 0.82)], s);
+            painter.line_segment([Pos2::new(center.x - r * 0.12, center.y - r * 0.65), Pos2::new(center.x + r * 0.71, center.y - r * 0.82)], s);
+        }
+        "film" => {
+            let body = Rect::from_center_size(center, Vec2::new(r * 1.72, r * 1.38));
+            painter.rect_stroke(body, CornerRadius::same(2), s, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(body.min.x + r * 0.44, body.min.y), Pos2::new(body.min.x + r * 0.44, body.max.y)], s);
+            painter.line_segment([Pos2::new(body.max.x - r * 0.44, body.min.y), Pos2::new(body.max.x - r * 0.44, body.max.y)], s);
+            painter.line_segment([Pos2::new(body.min.x, center.y), Pos2::new(body.max.x, center.y)], s);
+        }
+        "disc" => {
+            painter.circle_stroke(center, r * 0.86, s);
+            painter.circle_stroke(center, r * 0.28, s);
+        }
+        "image" => {
+            let body = Rect::from_center_size(center, Vec2::new(r * 1.72, r * 1.42));
+            painter.rect_stroke(body, CornerRadius::same(2), s, egui::StrokeKind::Inside);
+            painter.circle_filled(Pos2::new(body.min.x + r * 0.48, body.min.y + r * 0.44), r * 0.14, color);
+            let m1 = Pos2::new(body.min.x + r * 0.2, body.max.y - r * 0.2);
+            let m2 = Pos2::new(center.x - r * 0.08, center.y + r * 0.06);
+            let m3 = Pos2::new(center.x + r * 0.18, center.y + r * 0.28);
+            let m4 = Pos2::new(center.x + r * 0.48, center.y - r * 0.05);
+            let m5 = Pos2::new(body.max.x - r * 0.16, body.max.y - r * 0.2);
+            painter.add(egui::Shape::line(vec![m1, m2, m3, m4, m5], s));
+        }
+        "monitor" => {
+            let scr = Rect::from_center_size(center + Vec2::new(0.0, -r * 0.15), Vec2::new(r * 1.65, r * 1.12));
+            painter.rect_stroke(scr, CornerRadius::same(2), s, egui::StrokeKind::Inside);
+            painter.line_segment([Pos2::new(center.x, scr.max.y), Pos2::new(center.x, center.y + r * 0.8)], s);
+            painter.line_segment([Pos2::new(center.x - r * 0.42, center.y + r * 0.8), Pos2::new(center.x + r * 0.42, center.y + r * 0.8)], s);
+        }
+        "chevron" => {
+            painter.line_segment([Pos2::new(center.x - r * 0.55, center.y - r * 0.22), Pos2::new(center.x, center.y + r * 0.34)], s);
+            painter.line_segment([Pos2::new(center.x, center.y + r * 0.34), Pos2::new(center.x + r * 0.55, center.y - r * 0.22)], s);
+        }
         "brand" => {
             painter.circle_filled(center, r * 1.05, color);
             let ear_l = vec![

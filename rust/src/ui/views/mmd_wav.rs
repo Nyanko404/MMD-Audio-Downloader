@@ -6,7 +6,8 @@ use crate::ui::icons::paint_icon;
 use crate::ui::theme::{display_font, Palette};
 use crate::ui::widgets::{
     render_card, render_card_header, render_hero, render_icon_btn, render_or_divider,
-    render_primary_btn_with_icon, styled_slim_slider, styled_text_input,
+    render_primary_btn_with_icon, styled_checkbox, styled_dropdown, styled_slim_slider,
+    styled_text_input,
 };
 use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2};
 use std::path::PathBuf;
@@ -92,25 +93,19 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
     // 2. Collapsible Advanced Params Toggle + Primary CTA
     ui.add_space(10.0);
     ui.horizontal(|ui| {
+        let adv_t = ui.ctx().animate_bool_with_time(egui::Id::new("mmd_adv_open"), app.mmd_show_adv, 0.20);
         let arrow = if app.mmd_show_adv { "▼" } else { "▶" };
         let lbl = format!(
-            "  {} ({:.1} kHz · {} · {:+.1} dB)  {arrow}",
+            "{} ({:.1} kHz · {} · {:+.1} dB)  {arrow}",
             tr(lang, "mmd.adv_btn"),
             app.mmd_sr as f32 / 1000.0,
             if app.mmd_ch == 2 { tr(lang, "opt.stereo") } else { tr(lang, "opt.mono") },
             app.mmd_gain
         );
-        let btn = ui.add(egui::Button::new(lbl).corner_radius(CornerRadius::same(16)).min_size(Vec2::new(220.0, 36.0)));
-        paint_icon(
-            ui.painter(),
-            "sliders",
-            Pos2::new(btn.rect.min.x + 12.0, btn.rect.center().y),
-            12.0,
-            p.text_secondary,
-        );
-        if btn.clicked() {
+        if render_icon_btn(ui, p, "sliders", &lbl, Vec2::new(260.0, 38.0), true) {
             app.mmd_show_adv = !app.mmd_show_adv;
         }
+        let _ = adv_t;
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if render_primary_btn_with_icon(ui, p, Some("waveform"), tr(lang, "mmd.cta"), 252.0) {
@@ -202,22 +197,21 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 .spacing([14.0, 8.0])
                 .show(ui, |ui| {
                     ui.label(RichText::new(tr(lang, "lbl.sample_rate")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("mmd_sr")
-                        .width(170.0)
-                        .selected_text(format!("{} Hz", app.mmd_sr))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut app.mmd_sr, 44100, "44,100 Hz (MMD)");
-                            ui.selectable_value(&mut app.mmd_sr, 48000, "48,000 Hz");
-                        });
+                    styled_dropdown(
+                        ui,
+                        p,
+                        "mmd_sr",
+                        &mut app.mmd_sr,
+                        &[(44100u32, "44,100 Hz (MMD)"), (48000u32, "48,000 Hz")],
+                        178.0,
+                        false,
+                    );
                     ui.label(RichText::new(tr(lang, "lbl.channels")).color(p.text_secondary));
-                    let ch_lbl = tr(lang, if app.mmd_ch == 2 { "opt.stereo" } else { "opt.mono" });
-                    egui::ComboBox::from_id_salt("mmd_ch")
-                        .width(150.0)
-                        .selected_text(ch_lbl)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut app.mmd_ch, 2, tr(lang, "opt.stereo"));
-                            ui.selectable_value(&mut app.mmd_ch, 1, tr(lang, "opt.mono"));
-                        });
+                    let ch_opts = [
+                        (2u32, tr(lang, "opt.stereo")),
+                        (1u32, tr(lang, "opt.mono")),
+                    ];
+                    styled_dropdown(ui, p, "mmd_ch", &mut app.mmd_ch, &ch_opts, 160.0, false);
                     ui.end_row();
 
                     ui.label(RichText::new(tr(lang, "lbl.gain")).color(p.text_secondary));
@@ -238,9 +232,9 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.checkbox(&mut app.mmd_remove_silence, tr(lang, "mmd.chk_silence"));
-                ui.add_space(12.0);
-                ui.checkbox(&mut app.mmd_normalize, tr(lang, "mmd.chk_norm"));
+                styled_checkbox(ui, p, &mut app.mmd_remove_silence, tr(lang, "mmd.chk_silence"));
+                ui.add_space(16.0);
+                styled_checkbox(ui, p, &mut app.mmd_normalize, tr(lang, "mmd.chk_norm"));
             });
         });
     }
@@ -375,33 +369,21 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let play_txt = tr(lang, if is_playing { "mmd.pause" } else { "mmd.play" });
-            let pb = ui.add_enabled(
-                loaded,
-                egui::Button::new(format!("   {play_txt}"))
-                    .corner_radius(CornerRadius::same(16))
-                    .min_size(Vec2::new(86.0, 32.0)),
-            );
-            paint_icon(
-                ui.painter(),
-                if is_playing { "pause" } else { "play" },
-                Pos2::new(pb.rect.min.x + 15.0, pb.rect.center().y),
-                11.0,
-                if loaded { p.text_primary } else { p.text_muted },
-            );
-            if pb.clicked() {
-                click_play = true;
-            }
-            let sb = ui.add_enabled(loaded, egui::Button::new(format!("   {}", tr(lang, "mmd.stop"))).min_size(Vec2::new(76.0, 32.0)));
-            paint_icon(
-                ui.painter(),
-                "stop",
-                Pos2::new(sb.rect.min.x + 15.0, sb.rect.center().y),
-                10.0,
-                if loaded { p.text_primary } else { p.text_muted },
-            );
-            if sb.clicked() {
-                click_stop = true;
-            }
+            ui.add_enabled_ui(loaded, |ui| {
+                if render_icon_btn(
+                    ui,
+                    p,
+                    if is_playing { "pause" } else { "play" },
+                    play_txt,
+                    Vec2::new(88.0, 34.0),
+                    true,
+                ) {
+                    click_play = true;
+                }
+                if render_icon_btn(ui, p, "stop", tr(lang, "mmd.stop"), Vec2::new(80.0, 34.0), true) {
+                    click_stop = true;
+                }
+            });
             ui.add_space(14.0);
             let (vr, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
             paint_icon(ui.painter(), "volume", vr.center(), 14.0, p.text_secondary);

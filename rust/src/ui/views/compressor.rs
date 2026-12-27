@@ -5,10 +5,10 @@ use crate::ui::app::{media_exts, MmdApp};
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    render_card, render_hero, render_icon_btn, render_primary_btn_with_icon, styled_slim_slider,
-    styled_text_input,
+    render_card, render_hero, render_icon_btn, render_primary_btn_with_icon, styled_checkbox,
+    styled_dropdown, styled_slim_slider, styled_text_input,
 };
-use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2};
 use std::path::PathBuf;
 
 pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
@@ -124,27 +124,57 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             });
         });
 
-    // 3. Mode Tabs (Smart Slider / Custom)
+    // 3. Attached QTabBar-style Mode Tabs (Smart Slider / Custom)
     ui.add_space(10.0);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
         for (idx, key) in [(0, "comp.tab_smart"), (1, "comp.tab_custom")] {
             let active = app.comp_tab == idx;
-            let btn = egui::Button::new(
-                RichText::new(tr(lang, key))
-                    .color(if active { Color32::WHITE } else { p.text_secondary })
-                    .strong()
-                    .size(12.5),
-            )
-            .fill(if active { p.accent } else { p.bg_card })
-            .stroke(Stroke::new(1.0_f32, if active { p.accent } else { p.border }))
-            .corner_radius(CornerRadius::same(10));
-            if ui.add_sized([180.0, 32.0], btn).clicked() {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(194.0, 36.0), egui::Sense::click());
+            let hov_t = ui.ctx().animate_bool_with_time(
+                egui::Id::new(("comp_tab", idx)),
+                resp.hovered(),
+                0.12,
+            );
+            let fill = if active {
+                p.bg_card
+            } else {
+                crate::ui::theme::blend(p.bg_card_alt, p.bg_hover, hov_t)
+            };
+            let painter = ui.painter();
+            painter.rect(
+                rect,
+                CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 },
+                fill,
+                Stroke::new(1.0_f32, p.border),
+                egui::StrokeKind::Inside,
+            );
+            if active {
+                painter.rect_filled(
+                    egui::Rect::from_min_size(rect.min, Vec2::new(rect.width(), 2.5)),
+                    CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 },
+                    p.accent,
+                );
+                // Erase bottom border seam to merge seamlessly with card below
+                painter.line_segment(
+                    [Pos2::new(rect.min.x + 1.0, rect.max.y), Pos2::new(rect.max.x - 1.0, rect.max.y)],
+                    Stroke::new(2.0_f32, p.bg_card),
+                );
+            }
+            painter.text(
+                rect.center() + Vec2::new(0.0, 1.0),
+                egui::Align2::CENTER_CENTER,
+                tr(lang, key),
+                egui::FontId::proportional(13.0),
+                if active { p.accent_title } else { p.text_secondary },
+            );
+            if resp.clicked() {
                 app.comp_tab = idx;
             }
         }
     });
 
-    ui.add_space(6.0);
+    ui.add_space(-1.0);
     render_card(ui, p, cw, |ui| {
         if app.comp_tab == 0 {
             ui.horizontal(|ui| {
@@ -203,7 +233,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             });
 
             ui.add_space(8.0);
-            ui.checkbox(&mut app.comp_use_target_size, tr(lang, "comp.target_chk"));
+            styled_checkbox(ui, p, &mut app.comp_use_target_size, tr(lang, "comp.target_chk"));
             ui.horizontal(|ui| {
                 ui.add_sized([88.0, 28.0], egui::Label::new(RichText::new(tr(lang, "comp.target_lbl")).color(p.text_secondary)));
                 ui.add_enabled(
@@ -213,31 +243,34 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             });
         } else {
             let orig_lbl = tr(lang, "opt.original");
-            let fps_labels = [orig_lbl, "60 fps", "30 fps", "24 fps"];
             egui::Grid::new("comp_custom_grid")
                 .num_columns(4)
                 .spacing([14.0, 10.0])
                 .show(ui, |ui| {
                     ui.label(RichText::new(tr(lang, "lbl.container")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("cc_cont").width(150.0).selected_text(&app.comp_custom.container).show_ui(ui, |ui| {
-                        for c in ["MP4", "MKV", "WEBM"] {
-                            ui.selectable_value(&mut app.comp_custom.container, c.to_string(), c);
-                        }
-                    });
+                    let cont_opts = [
+                        ("MP4".to_string(), "MP4"),
+                        ("MKV".to_string(), "MKV"),
+                        ("WEBM".to_string(), "WEBM"),
+                    ];
+                    styled_dropdown(ui, p, "cc_cont", &mut app.comp_custom.container, &cont_opts, 160.0, false);
+
                     ui.label(RichText::new(tr(lang, "lbl.video_codec")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("cc_vc").width(150.0).selected_text(&app.comp_custom.video_codec).show_ui(ui, |ui| {
-                        for v in ["h264", "hevc", "av1"] {
-                            ui.selectable_value(&mut app.comp_custom.video_codec, v.to_string(), v);
-                        }
-                    });
+                    let vc_opts = [
+                        ("h264".to_string(), "H.264"),
+                        ("hevc".to_string(), "HEVC (H.265)"),
+                        ("av1".to_string(), "AV1"),
+                    ];
+                    styled_dropdown(ui, p, "cc_vc", &mut app.comp_custom.video_codec, &vc_opts, 160.0, false);
                     ui.end_row();
 
                     ui.label(RichText::new(tr(lang, "lbl.rate_control")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("cc_rc").width(150.0).selected_text(&app.comp_custom.rate_control).show_ui(ui, |ui| {
-                        for rc in ["crf", "abr", "cbr"] {
-                            ui.selectable_value(&mut app.comp_custom.rate_control, rc.to_string(), rc);
-                        }
-                    });
+                    let rc_opts = [
+                        ("crf".to_string(), "CRF"),
+                        ("abr".to_string(), "ABR"),
+                        ("cbr".to_string(), "CBR"),
+                    ];
+                    styled_dropdown(ui, p, "cc_rc", &mut app.comp_custom.rate_control, &rc_opts, 160.0, false);
                     if app.comp_custom.rate_control == "crf" {
                         ui.label(RichText::new(tr(lang, "lbl.crf")).color(p.text_secondary));
                         ui.horizontal(|ui| {
@@ -254,33 +287,40 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                     ui.end_row();
 
                     ui.label(RichText::new(tr(lang, "lbl.resolution")).color(p.text_secondary));
-                    let res_lbl = if app.comp_custom.resolution == "original" { orig_lbl } else { app.comp_custom.resolution.as_str() };
-                    egui::ComboBox::from_id_salt("cc_res").width(150.0).selected_text(res_lbl).show_ui(ui, |ui| {
-                        for r in ["original", "2160", "1440", "1080", "720", "480"] {
-                            let lbl = if r == "original" { orig_lbl } else { r };
-                            ui.selectable_value(&mut app.comp_custom.resolution, r.to_string(), lbl);
-                        }
-                    });
+                    let res_opts = [
+                        ("original".to_string(), orig_lbl),
+                        ("2160".to_string(), "2160p"),
+                        ("1440".to_string(), "1440p"),
+                        ("1080".to_string(), "1080p"),
+                        ("720".to_string(), "720p"),
+                        ("480".to_string(), "480p"),
+                    ];
+                    styled_dropdown(ui, p, "cc_res", &mut app.comp_custom.resolution, &res_opts, 160.0, false);
+
                     ui.label(RichText::new(tr(lang, "lbl.fps")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("cc_fps").width(150.0).selected_text(fps_labels[app.comp_custom_fps_idx]).show_ui(ui, |ui| {
-                        for (i, l) in fps_labels.iter().enumerate() {
-                            ui.selectable_value(&mut app.comp_custom_fps_idx, i, *l);
-                        }
-                    });
+                    let fps_opts = [(0usize, orig_lbl), (1, "60 fps"), (2, "30 fps"), (3, "24 fps")];
+                    styled_dropdown(ui, p, "cc_fps", &mut app.comp_custom_fps_idx, &fps_opts, 160.0, false);
                     ui.end_row();
 
                     ui.label(RichText::new(tr(lang, "lbl.audio_codec")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("cc_ac").width(150.0).selected_text(&app.comp_custom.audio_codec).show_ui(ui, |ui| {
-                        for a in ["aac", "opus", "mp3", "copy"] {
-                            ui.selectable_value(&mut app.comp_custom.audio_codec, a.to_string(), a);
-                        }
-                    });
+                    let ac_opts = [
+                        ("aac".to_string(), "AAC"),
+                        ("opus".to_string(), "Opus"),
+                        ("mp3".to_string(), "MP3"),
+                        ("copy".to_string(), "Copy"),
+                    ];
+                    styled_dropdown(ui, p, "cc_ac", &mut app.comp_custom.audio_codec, &ac_opts, 160.0, false);
+
                     ui.label(RichText::new(tr(lang, "lbl.audio_bitrate")).color(p.text_secondary));
-                    egui::ComboBox::from_id_salt("cc_abr").width(150.0).selected_text(format!("{} kbps", app.comp_custom.audio_bitrate_kbps)).show_ui(ui, |ui| {
-                        for b in [64u32, 96, 128, 192, 256, 320] {
-                            ui.selectable_value(&mut app.comp_custom.audio_bitrate_kbps, b, format!("{b} kbps"));
-                        }
-                    });
+                    let abr_opts = [
+                        (64u32, "64 kbps"),
+                        (96, "96 kbps"),
+                        (128, "128 kbps"),
+                        (192, "192 kbps"),
+                        (256, "256 kbps"),
+                        (320, "320 kbps"),
+                    ];
+                    styled_dropdown(ui, p, "cc_abr", &mut app.comp_custom.audio_bitrate_kbps, &abr_opts, 160.0, false);
                     ui.end_row();
                 });
         }

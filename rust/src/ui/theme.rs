@@ -14,20 +14,46 @@ pub const ACCENT_PRESETS: [(&str, &str); 5] = [
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub bg_window: Color32,
+    pub bg_header: Color32,
     pub bg_sidebar: Color32,
+    pub bg_sidebar_hover: Color32,
     pub bg_card: Color32,
+    pub bg_card_alt: Color32,
+    pub bg_hover: Color32,
     pub bg_input: Color32,
     pub border: Color32,
     pub border_strong: Color32,
+    pub border_light: Color32,
     pub text_primary: Color32,
     pub text_secondary: Color32,
     pub text_muted: Color32,
     pub accent: Color32,
     pub accent_title: Color32,
     pub accent_soft: Color32,
+    pub accent_hover: Color32,
+    #[allow(dead_code)]
+    pub accent_pressed: Color32,
+    pub accent_text: Color32,
+    pub cta_bg: Color32,
+    pub cta_hover: Color32,
+    pub cta_pressed: Color32,
+    pub cta_text: Color32,
     pub success: Color32,
     pub warning: Color32,
     pub danger: Color32,
+}
+
+pub fn ease_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Matches Qt `QEasingCurve::OutBack` (overshoot e.g. 0.45 for sidebar, 0.55 for views/cards).
+pub fn ease_out_back(t: f32, overshoot: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let s = overshoot;
+    let u = t - 1.0;
+    1.0 + u * u * ((s + 1.0) * u + s)
 }
 
 pub fn parse_hex_color(hex: &str) -> Color32 {
@@ -60,52 +86,123 @@ pub fn resolve_is_dark(theme_mode: &str) -> bool {
 
 pub fn palette(dark: bool, accent_hex: &str) -> Palette {
     let accent = parse_hex_color(accent_hex);
-    let accent_title = if dark {
-        blend(accent, Color32::from_rgb(0xF5, 0xF1, 0xEC), 0.35)
+    let is_default_rose = accent == Color32::from_rgb(0xAF, 0x48, 0x5B);
+    let lum = (0.299 * accent.r() as f32 + 0.587 * accent.g() as f32 + 0.114 * accent.b() as f32) / 255.0;
+    let accent_text = if lum > 0.58 {
+        Color32::from_rgb(0x18, 0x17, 0x16)
     } else {
-        accent
+        Color32::from_rgb(0xF5, 0xF1, 0xEC)
     };
-    let accent_soft = Color32::from_rgba_unmultiplied(
-        accent.r(),
-        accent.g(),
-        accent.b(),
-        if dark { 50 } else { 32 },
-    );
+
     if dark {
+        let accent_title = if is_default_rose {
+            Color32::from_rgb(0xE1, 0xA8, 0xB4)
+        } else {
+            blend(accent, Color32::from_rgb(0xF5, 0xF1, 0xEC), 0.35)
+        };
+        let accent_soft = if is_default_rose {
+            Color32::from_rgb(0x36, 0x22, 0x27)
+        } else {
+            blend(Color32::from_rgb(0x23, 0x21, 0x20), accent, 0.20)
+        };
+        let accent_hover = if is_default_rose {
+            Color32::from_rgb(0xC4, 0x59, 0x6D)
+        } else {
+            blend(accent, Color32::WHITE, 0.10)
+        };
+        let accent_pressed = if is_default_rose {
+            Color32::from_rgb(0x94, 0x3A, 0x4B)
+        } else {
+            blend(accent, Color32::BLACK, 0.15)
+        };
         Palette {
             bg_window: Color32::from_rgb(0x18, 0x17, 0x16),
-            bg_sidebar: Color32::from_rgb(0x1C, 0x1A, 0x19),
+            bg_header: Color32::from_rgb(0x1D, 0x1B, 0x1A),
+            bg_sidebar: Color32::from_rgb(0x1E, 0x1C, 0x1B),
+            bg_sidebar_hover: Color32::from_rgb(0x2B, 0x28, 0x26),
             bg_card: Color32::from_rgb(0x23, 0x21, 0x20),
-            bg_input: Color32::from_rgb(0x19, 0x18, 0x17),
-            border: Color32::from_rgb(0x34, 0x30, 0x2E),
-            border_strong: Color32::from_rgb(0x4C, 0x47, 0x44),
+            bg_card_alt: Color32::from_rgb(0x2C, 0x29, 0x27),
+            bg_hover: Color32::from_rgb(0x35, 0x31, 0x2F),
+            bg_input: Color32::from_rgb(0x16, 0x15, 0x14),
+            border: Color32::from_rgb(0x3A, 0x36, 0x33),
+            border_strong: Color32::from_rgb(0x4E, 0x48, 0x44),
+            border_light: Color32::from_rgb(0x2C, 0x29, 0x27),
             text_primary: Color32::from_rgb(0xF5, 0xF1, 0xEC),
-            text_secondary: Color32::from_rgb(0xBD, 0xB5, 0xAD),
-            text_muted: Color32::from_rgb(0x88, 0x80, 0x79),
+            text_secondary: Color32::from_rgb(0xC4, 0xBC, 0xB4),
+            text_muted: Color32::from_rgb(0x8E, 0x86, 0x7F),
             accent,
             accent_title,
             accent_soft,
-            success: Color32::from_rgb(0x52, 0xC4, 0x8C),
-            warning: Color32::from_rgb(0xE6, 0xA2, 0x3C),
-            danger: Color32::from_rgb(0xE5, 0x53, 0x53),
+            accent_hover,
+            accent_pressed,
+            accent_text,
+            cta_bg: accent,
+            cta_hover: accent_hover,
+            cta_pressed: accent_pressed,
+            cta_text: accent_text,
+            success: Color32::from_rgb(0x52, 0xC7, 0x88),
+            warning: Color32::from_rgb(0xE8, 0xA8, 0x49),
+            danger: Color32::from_rgb(0xF0, 0x6A, 0x78),
         }
     } else {
+        let accent_soft = if is_default_rose {
+            Color32::from_rgb(0xEA, 0xD4, 0xD8)
+        } else {
+            blend(Color32::from_rgb(0xF5, 0xF1, 0xEC), accent, 0.14)
+        };
+        let accent_title = if is_default_rose {
+            accent
+        } else {
+            blend(accent, Color32::BLACK, 0.20)
+        };
+        let accent_hover = if is_default_rose {
+            Color32::from_rgb(0x96, 0x3A, 0x4B)
+        } else {
+            blend(accent, Color32::BLACK, 0.12)
+        };
+        let accent_pressed = if is_default_rose {
+            Color32::from_rgb(0x7F, 0x30, 0x3F)
+        } else {
+            blend(accent, Color32::BLACK, 0.22)
+        };
+        let (cta_bg, cta_hover, cta_pressed, cta_text) = if is_default_rose {
+            (
+                Color32::from_rgb(0x26, 0x25, 0x24),
+                Color32::from_rgb(0xAF, 0x48, 0x5B),
+                Color32::from_rgb(0x94, 0x3A, 0x4B),
+                Color32::from_rgb(0xF5, 0xF1, 0xEC),
+            )
+        } else {
+            (accent, accent_hover, accent_pressed, accent_text)
+        };
         Palette {
             bg_window: Color32::from_rgb(0xF5, 0xF1, 0xEC),
-            bg_sidebar: Color32::from_rgb(0xEF, 0xEA, 0xE3),
+            bg_header: Color32::from_rgb(0xF5, 0xF1, 0xEC),
+            bg_sidebar: Color32::from_rgb(0xEA, 0xE5, 0xDE),
+            bg_sidebar_hover: Color32::from_rgb(0xE2, 0xDB, 0xD2),
             bg_card: Color32::from_rgb(0xFA, 0xF8, 0xF5),
+            bg_card_alt: Color32::from_rgb(0xEF, 0xEA, 0xE3),
+            bg_hover: Color32::from_rgb(0xEA, 0xDF, 0xD9),
             bg_input: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            border: Color32::from_rgb(0xE2, 0xDA, 0xD1),
-            border_strong: Color32::from_rgb(0xC6, 0xBC, 0xB1),
+            border: Color32::from_rgb(0xD4, 0xCD, 0xC5),
+            border_strong: Color32::from_rgb(0xC6, 0xBD, 0xB2),
+            border_light: Color32::from_rgb(0xE6, 0xE0, 0xD8),
             text_primary: Color32::from_rgb(0x26, 0x25, 0x24),
-            text_secondary: Color32::from_rgb(0x5C, 0x56, 0x51),
-            text_muted: Color32::from_rgb(0x8C, 0x85, 0x7E),
+            text_secondary: Color32::from_rgb(0x65, 0x5F, 0x59),
+            text_muted: Color32::from_rgb(0x8C, 0x85, 0x7D),
             accent,
             accent_title,
             accent_soft,
-            success: Color32::from_rgb(0x2E, 0x9E, 0x62),
-            warning: Color32::from_rgb(0xC9, 0x7F, 0x16),
-            danger: Color32::from_rgb(0xC9, 0x38, 0x38),
+            accent_hover,
+            accent_pressed,
+            accent_text,
+            cta_bg,
+            cta_hover,
+            cta_pressed,
+            cta_text,
+            success: Color32::from_rgb(0x2D, 0x7A, 0x54),
+            warning: Color32::from_rgb(0xB5, 0x6A, 0x00),
+            danger: Color32::from_rgb(0xB9, 0x38, 0x48),
         }
     }
 }

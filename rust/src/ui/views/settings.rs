@@ -4,10 +4,10 @@ use crate::core::i18n::{tr, Lang, ALL_FORMAT_KEYS};
 use crate::ui::app::MmdApp;
 use crate::ui::theme::{self, Palette, ACCENT_PRESETS};
 use crate::ui::widgets::{
-    render_card, render_card_header, render_hero, render_primary_btn, styled_slim_slider,
-    styled_text_input,
+    render_card, render_card_header, render_hero, render_icon_btn, render_primary_btn,
+    styled_checkbox, styled_dropdown, styled_slim_slider, styled_text_input,
 };
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke};
+use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2};
 use std::thread;
 
 pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
@@ -29,12 +29,12 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         ui.horizontal(|ui| {
             ui.add_sized([92.0, 36.0], egui::Label::new(RichText::new(tr(lang, "set.lbl_dir")).color(p.text_secondary)));
             styled_text_input(ui, p, &mut app.cfg.output_dir, "", (inner - 328.0).max(140.0));
-            if ui.add_sized([104.0, 36.0], egui::Button::new(tr(lang, "common.browse_dir"))).clicked() {
+            if render_icon_btn(ui, p, "folder", tr(lang, "common.browse_dir"), Vec2::new(108.0, 36.0), false) {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     app.cfg.output_dir = dir.to_string_lossy().to_string();
                 }
             }
-            if ui.add_sized([110.0, 36.0], egui::Button::new(tr(lang, "common.open_dir"))).clicked() {
+            if render_icon_btn(ui, p, "folder", tr(lang, "common.open_dir"), Vec2::new(112.0, 36.0), false) {
                 let _ = open::that(&app.cfg.output_dir);
             }
         });
@@ -50,48 +50,30 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
                 ui.label(RichText::new(tr(lang, "set.lbl_theme")).color(p.text_secondary));
-                let cur_tm_lbl = match app.cfg.theme_mode.as_str() {
-                    "light" => tr(lang, "theme.light"),
-                    "system" => tr(lang, "theme.system"),
-                    _ => tr(lang, "theme.dark"),
-                };
-                egui::ComboBox::from_id_salt("set_theme").width(180.0).selected_text(cur_tm_lbl).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut app.cfg.theme_mode, "dark".to_string(), tr(lang, "theme.dark"));
-                    ui.selectable_value(&mut app.cfg.theme_mode, "light".to_string(), tr(lang, "theme.light"));
-                    ui.selectable_value(&mut app.cfg.theme_mode, "system".to_string(), tr(lang, "theme.system"));
-                });
+                let tm_opts = [
+                    ("dark".to_string(), tr(lang, "theme.dark")),
+                    ("light".to_string(), tr(lang, "theme.light")),
+                    ("system".to_string(), tr(lang, "theme.system")),
+                ];
+                styled_dropdown(ui, p, "set_theme", &mut app.cfg.theme_mode, &tm_opts, 190.0, false);
 
                 ui.label(RichText::new(tr(lang, "set.lbl_lang")).color(p.text_secondary));
-                egui::ComboBox::from_id_salt("set_lang").width(140.0).selected_text(app.lang.label()).show_ui(ui, |ui| {
-                    for l in Lang::ALL {
-                        if ui.selectable_value(&mut app.lang, l, l.label()).changed() {
-                            app.cfg.language = l.code().to_string();
-                        }
-                    }
-                });
+                let lang_opts: Vec<(Lang, &str)> = Lang::ALL.iter().map(|&l| (l, l.label())).collect();
+                if styled_dropdown(ui, p, "set_lang", &mut app.lang, &lang_opts, 150.0, false) {
+                    app.cfg.language = app.lang.code().to_string();
+                }
                 ui.end_row();
 
                 ui.label(RichText::new(tr(lang, "set.lbl_scale")).color(p.text_secondary));
-                let scale_lbl = match app.cfg.ui_scale.as_str() {
-                    "1.0" => "100% (1080p)",
-                    "1.15" => "115% (2K)",
-                    "1.25" => "125% (2K)",
-                    "1.5" => "150% (4K)",
-                    "1.75" => "175% (4K)",
-                    _ => tr(lang, "scale.auto"),
-                };
-                egui::ComboBox::from_id_salt("set_scale").width(180.0).selected_text(scale_lbl).show_ui(ui, |ui| {
-                    for (val, lbl) in [
-                        ("auto", tr(lang, "scale.auto")),
-                        ("1.0", "100% (1080p)"),
-                        ("1.15", "115% (2K)"),
-                        ("1.25", "125% (2K)"),
-                        ("1.5", "150% (4K)"),
-                        ("1.75", "175% (4K)"),
-                    ] {
-                        ui.selectable_value(&mut app.cfg.ui_scale, val.to_string(), lbl);
-                    }
-                });
+                let scale_opts = [
+                    ("auto".to_string(), tr(lang, "scale.auto")),
+                    ("1.0".to_string(), "100% (1080p)"),
+                    ("1.15".to_string(), "115% (2K)"),
+                    ("1.25".to_string(), "125% (2K)"),
+                    ("1.5".to_string(), "150% (4K)"),
+                    ("1.75".to_string(), "175% (4K)"),
+                ];
+                styled_dropdown(ui, p, "set_scale", &mut app.cfg.ui_scale, &scale_opts, 190.0, false);
                 ui.label(RichText::new(tr(lang, "set.lbl_cur_accent")).color(p.text_secondary));
                 ui.horizontal(|ui| {
                     let cur_col = theme::parse_hex_color(&app.cfg.accent_color);
@@ -157,25 +139,25 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                     ui.label(RichText::new(format!("{}", app.cfg.max_concurrent_tasks)).strong());
                 });
                 ui.label(RichText::new(tr(lang, "set.lbl_pref_fmt")).color(p.text_secondary));
-                egui::ComboBox::from_id_salt("set_pref_fmt").width(130.0).selected_text(&app.cfg.preferred_format).show_ui(ui, |ui| {
-                    for f in ALL_FORMAT_KEYS {
-                        ui.selectable_value(&mut app.cfg.preferred_format, f.to_string(), f);
-                    }
-                });
+                let fmt_opts: Vec<(String, &str)> = ALL_FORMAT_KEYS.iter().map(|&f| (f.to_string(), f)).collect();
+                styled_dropdown(ui, p, "set_pref_fmt", &mut app.cfg.preferred_format, &fmt_opts, 140.0, false);
                 ui.end_row();
 
                 ui.label(RichText::new(tr(lang, "set.lbl_gpu")).color(p.text_secondary));
-                ui.checkbox(&mut app.cfg.use_gpu_acceleration, tr(lang, "set.chk_gpu"));
+                styled_checkbox(ui, p, &mut app.cfg.use_gpu_acceleration, tr(lang, "set.chk_gpu"));
                 ui.label(RichText::new(tr(lang, "lbl.backend")).color(p.text_secondary));
-                egui::ComboBox::from_id_salt("set_gpu").width(130.0).selected_text(&app.cfg.gpu_backend).show_ui(ui, |ui| {
-                    for b in ["auto", "nvenc", "qsv", "amf", "cpu"] {
-                        ui.selectable_value(&mut app.cfg.gpu_backend, b.to_string(), b);
-                    }
-                });
+                let gpu_opts = [
+                    ("auto".to_string(), "Auto"),
+                    ("nvenc".to_string(), "NVIDIA NVENC"),
+                    ("qsv".to_string(), "Intel QSV"),
+                    ("amf".to_string(), "AMD AMF"),
+                    ("cpu".to_string(), "CPU"),
+                ];
+                styled_dropdown(ui, p, "set_gpu", &mut app.cfg.gpu_backend, &gpu_opts, 140.0, false);
                 ui.end_row();
             });
-        ui.add_space(4.0);
-        ui.checkbox(&mut app.cfg.auto_update_ytdlp, tr(lang, "set.chk_autoupd"));
+        ui.add_space(6.0);
+        styled_checkbox(ui, p, &mut app.cfg.auto_update_ytdlp, tr(lang, "set.chk_autoupd"));
     });
 
     // Card 4: Core Engine Status
@@ -203,7 +185,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             ui.add_sized([120.0, 28.0], egui::Label::new(RichText::new("GPU").color(p.text_secondary)));
             ui.label(RichText::new(gpu_txt.0).color(gpu_txt.1).strong().size(12.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_sized([104.0, 28.0], egui::Button::new(tr(lang, "set.retest_gpu"))).clicked() {
+                if render_icon_btn(ui, p, "refresh", tr(lang, "set.retest_gpu"), Vec2::new(108.0, 32.0), false) {
                     do_retest_gpu = true;
                 }
             });
@@ -217,7 +199,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 .unwrap_or_else(|| tr(lang, "set.checking").to_string());
             ui.label(RichText::new(ver_label).color(p.success).strong().size(12.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_sized([104.0, 28.0], egui::Button::new(tr(lang, "set.check_update"))).clicked() {
+                if render_icon_btn(ui, p, "refresh", tr(lang, "set.check_update"), Vec2::new(108.0, 32.0), false) {
                     let y_slot = app.ytdlp_status.clone();
                     let ch = app.cfg.ytdlp_channel.clone();
                     if let Ok(mut s) = y_slot.lock() {
@@ -230,28 +212,14 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                         }
                     });
                 }
-                let ch_lbl = match app.cfg.ytdlp_channel.as_str() {
-                    "nightly" => tr(lang, "set.ytdlp_ch_nightly"),
-                    "master" => tr(lang, "set.ytdlp_ch_master"),
-                    _ => tr(lang, "set.ytdlp_ch_stable"),
-                };
-                egui::ComboBox::from_id_salt("set_ytdlp_ch")
-                    .width(142.0)
-                    .selected_text(ch_lbl)
-                    .show_ui(ui, |ui| {
-                        for (val, key) in [
-                            ("nightly", "set.ytdlp_ch_nightly"),
-                            ("stable", "set.ytdlp_ch_stable"),
-                            ("master", "set.ytdlp_ch_master"),
-                        ] {
-                            if ui
-                                .selectable_value(&mut app.cfg.ytdlp_channel, val.to_string(), tr(lang, key))
-                                .changed()
-                            {
-                                let _ = save_config(&app.cfg);
-                            }
-                        }
-                    });
+                let ch_opts = [
+                    ("nightly".to_string(), tr(lang, "set.ytdlp_ch_nightly")),
+                    ("stable".to_string(), tr(lang, "set.ytdlp_ch_stable")),
+                    ("master".to_string(), tr(lang, "set.ytdlp_ch_master")),
+                ];
+                if styled_dropdown(ui, p, "set_ytdlp_ch", &mut app.cfg.ytdlp_channel, &ch_opts, 152.0, false) {
+                    let _ = save_config(&app.cfg);
+                }
             });
         });
         ui.horizontal(|ui| {
