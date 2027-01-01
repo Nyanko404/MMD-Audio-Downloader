@@ -1,14 +1,19 @@
 use crate::core::ffmpeg::ConvertOptions;
 use crate::core::i18n::tr;
-use crate::core::url_utils::format_bytes;
-use crate::ui::app::{media_exts, MmdApp};
+use crate::core::task_manager::TaskStatus;
+use crate::core::url_utils::{format_bytes, format_time};
+use crate::ui::app::{media_exts, AlertKind, MmdApp};
+use crate::ui::icons::paint_icon;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    render_card, render_dashed_dropzone, render_format_grid, render_hero, render_icon_btn,
-    render_primary_btn_with_icon, styled_checkbox, styled_dropdown, styled_text_input,
+    render_badge_pill, render_card, render_danger_btn, render_dashed_dropzone, render_format_grid,
+    render_hero, render_icon_btn, render_primary_btn_with_icon, render_slim_progress_bar,
+    styled_checkbox, styled_dropdown, styled_text_input,
 };
-use eframe::egui::{self, Align, Layout, RichText, Vec2};
+use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, RichText, Stroke, Vec2};
 use std::path::PathBuf;
+
+const AUDIO_ONLY_EXTS: &[&str] = &["mp3", "wav", "flac", "m4a", "ogg", "aac", "opus"];
 
 pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
     render_hero(
@@ -21,17 +26,192 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
 
     let lang = app.lang;
 
-    // 1. Dashed Dropzone Card matching original Python UI
-    if render_dashed_dropzone(ui, p, cw, lang) {
-        if let Some(files) = rfd::FileDialog::new()
-            .add_filter("Media", media_exts())
-            .pick_files()
-        {
-            for f in files {
-                if !app.conv_files.contains(&f) {
-                    app.conv_files.push(f);
+    // 1. Dashed Dropzone when empty, OR 6-column Media Table when files are loaded
+    if app.conv_files.is_empty() {
+        if render_dashed_dropzone(ui, p, cw, lang) {
+            if let Some(files) = rfd::FileDialog::new()
+                .add_filter("Media", media_exts())
+                .pick_files()
+            {
+                let mut added = Vec::new();
+                for f in files {
+                    if !app.conv_files.contains(&f) {
+                        added.push(f.clone());
+                        app.conv_files.push(f);
+                    }
+                }
+                if !added.is_empty() {
+                    app.probe_conv_files_async(added);
                 }
             }
+        }
+    } else {
+        let mut remove_idx: Option<usize> = None;
+        let info_snapshot = app
+            .conv_file_infos
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+        render_card(ui, p, cw, |ui| {
+            let tw = ui.available_width();
+            let col_w = [
+                (tw * 0.34).max(140.0), // name
+                (tw * 0.08).max(54.0),  // fmt
+                (tw * 0.19).max(110.0), // spec
+                (tw * 0.10).max(62.0),  // dur
+                (tw * 0.11).max(70.0),  // size
+                (tw * 0.10).max(56.0),  // status
+            ];
+            // Table header row
+            Frame::new()
+                .fill(p.bg_card_alt)
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for (i, key) in [
+                            "conv.col_name",
+                            "conv.col_fmt",
+                            "conv.col_spec",
+                            "conv.col_dur",
+                            "conv.col_size",
+                            "conv.col_status",
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            ui.add_sized(
+                                [col_w[i], 18.0],
+                                egui::Label::new(
+                                    RichText::new(tr(lang, key))
+                                        .color(p.text_secondary)
+                                        .strong()
+                                        .size(11.5),
+                                )
+                                .truncate(),
+                            );
+                        }
+                    });
+                });
+            ui.add_space(2.0);
+            egui::ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (row_i, f) in app.conv_files.iter().enumerate() {
+                    let row_bg = if row_i % 2 == 0 {
+                        p.bg_card
+                    } else {
+                        p.bg_card_alt
+                    };
+                    let fname = f
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let ext = f
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_uppercase();
+                    let info_opt = info_snapshot.get(f);
+                    let spec = info_opt
+                        .map(|inf| {
+                            if inf.has_video && inf.width > 0 && inf.height > 0 {
+                                format!("{}x{} · {}", inf.width, inf.height, inf.video_codec)
+                            } else if inf.has_audio {
+                                format!("{} Hz · {}", inf.sample_rate, inf.audio_codec)
+                            } else {
+                                "—".to_string()
+                            }
+                        })
+                        .unwrap_or_else(|| "...".to_string());
+                    let dur = info_opt
+                        .map(|inf| format_time(inf.duration))
+                        .unwrap_or_else(|| "—".to_string());
+                    let sz = info_opt
+                        .map(|inf| format_bytes(inf.size_bytes))
+                        .or_else(|| std::fs::metadata(f).ok().map(|m| format_bytes(m.len())))
+                        .unwrap_or_else(|| "—".to_string());
+
+                    Frame::new()
+                        .fill(row_bg)
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::symmetric(10, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.add_sized(
+                                    [col_w[0], 20.0],
+                                    egui::Label::new(
+                                        RichText::new(fname).color(p.text_primary).size(12.0),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.add_sized(
+                                    [col_w[1], 20.0],
+                                    egui::Label::new(
+                                        RichText::new(ext)
+                                            .color(p.accent_title)
+                                            .strong()
+                                            .size(11.0),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.add_sized(
+                                    [col_w[2], 20.0],
+                                    egui::Label::new(
+                                        RichText::new(spec).color(p.text_secondary).size(11.5),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.add_sized(
+                                    [col_w[3], 20.0],
+                                    egui::Label::new(
+                                        RichText::new(dur).color(p.text_muted).size(11.5),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.add_sized(
+                                    [col_w[4], 20.0],
+                                    egui::Label::new(
+                                        RichText::new(sz).color(p.text_muted).size(11.5),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.add_sized(
+                                    [col_w[5], 20.0],
+                                    egui::Label::new(
+                                        RichText::new(tr(lang, "conv.status_ready"))
+                                            .color(p.success)
+                                            .size(11.5),
+                                    )
+                                    .truncate(),
+                                );
+                                let (cr, cresp) = ui.allocate_exact_size(
+                                    Vec2::splat(20.0),
+                                    egui::Sense::click(),
+                                );
+                                paint_icon(
+                                    ui.painter(),
+                                    "close",
+                                    cr.center(),
+                                    11.0,
+                                    if cresp.hovered() {
+                                        p.danger
+                                    } else {
+                                        p.text_muted
+                                    },
+                                );
+                                if cresp.clicked() {
+                                    remove_idx = Some(row_i);
+                                }
+                            });
+                        });
+                }
+            });
+        });
+        if let Some(i) = remove_idx {
+            app.conv_files.remove(i);
         }
     }
 
@@ -43,16 +223,32 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 .add_filter("Media", media_exts())
                 .pick_files()
             {
+                let mut added = Vec::new();
                 for f in files {
                     if !app.conv_files.contains(&f) {
+                        added.push(f.clone());
                         app.conv_files.push(f);
                     }
+                }
+                if !added.is_empty() {
+                    app.probe_conv_files_async(added);
                 }
             }
         }
         if render_icon_btn(ui, p, "folder", tr(lang, "conv.add_folder"), Vec2::new(112.0, 32.0), false) {
             if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                MmdApp::collect_media_in_folder(&dir, &mut app.conv_files);
+                let mut found = Vec::new();
+                MmdApp::collect_media_in_folder(&dir, &mut found);
+                let mut added = Vec::new();
+                for f in found {
+                    if !app.conv_files.contains(&f) {
+                        added.push(f.clone());
+                        app.conv_files.push(f);
+                    }
+                }
+                if !added.is_empty() {
+                    app.probe_conv_files_async(added);
+                }
             }
         }
         if render_icon_btn(ui, p, "trash", tr(lang, "conv.clear"), Vec2::new(98.0, 32.0), false) {
@@ -67,7 +263,11 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 220.0,
             ) {
                 if app.conv_files.is_empty() {
-                    app.show_toast(tr(lang, "toast.no_files"), p.warning);
+                    app.show_dialog(
+                        AlertKind::Warning,
+                        tr(lang, "dlg.input_needed"),
+                        tr(lang, "toast.no_files"),
+                    );
                 } else {
                     let opts = ConvertOptions {
                         target_format: app.conv_format.clone(),
@@ -91,27 +291,63 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         });
     });
 
-    if !app.conv_files.is_empty() {
-        ui.add_space(6.0);
-        let mut remove_idx: Option<usize> = None;
+    // Inline Live Batch Conversion Progress Card
+    let active_conv: Vec<_> = app
+        .task_mgr
+        .snapshot()
+        .into_iter()
+        .filter(|t| {
+            t.kind == "格式轉換" && matches!(t.status, TaskStatus::Queued | TaskStatus::Running)
+        })
+        .collect();
+    if !active_conv.is_empty() {
+        ui.add_space(8.0);
+        let avg_prog = active_conv.iter().map(|t| t.progress).sum::<f32>()
+            / active_conv.len() as f32;
+        let mut cancel_all = false;
         render_card(ui, p, cw, |ui| {
-            egui::ScrollArea::vertical().max_height(130.0).show(ui, |ui| {
-                for (i, f) in app.conv_files.iter().enumerate() {
-                    let sz = std::fs::metadata(f).map(|m| format_bytes(m.len())).unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        if ui.small_button("x").clicked() {
-                            remove_idx = Some(i);
-                        }
-                        ui.label(RichText::new(f.to_string_lossy().to_string()).size(12.0).color(p.text_primary));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(RichText::new(sz).size(11.0).color(p.text_muted));
-                        });
-                    });
+            ui.horizontal(|ui| {
+                render_badge_pill(
+                    ui,
+                    p,
+                    &format!("{} ({})", tr(lang, "conv.batch_running"), active_conv.len()),
+                    p.accent,
+                );
+                if let Some(first) = active_conv.first() {
+                    ui.label(
+                        RichText::new(&first.title)
+                            .color(p.text_primary)
+                            .strong()
+                            .size(12.5),
+                    );
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{avg_prog:.0}%"))
+                            .color(p.accent_title)
+                            .strong()
+                            .size(12.5),
+                    );
+                });
+            });
+            ui.add_space(6.0);
+            let anim_p = ui.ctx().animate_value_with_time(
+                egui::Id::new("conv_batch_prog"),
+                avg_prog / 100.0,
+                0.15,
+            );
+            render_slim_progress_bar(ui, p, anim_p, p.accent, 8.0);
+            ui.add_space(6.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if render_danger_btn(ui, p, "stop", tr(lang, "conv.cancel_batch"), Vec2::new(104.0, 32.0)) {
+                    cancel_all = true;
                 }
             });
         });
-        if let Some(i) = remove_idx {
-            app.conv_files.remove(i);
+        if cancel_all {
+            for t in active_conv {
+                app.task_mgr.cancel_task(t.id);
+            }
         }
     }
 
@@ -132,6 +368,46 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         if !valid_vc.contains(&app.conv_vcodec.as_str()) {
             app.conv_vcodec = valid_vc[0].to_string();
         }
+    }
+
+    // Audio-Only -> Video/GIF Foolproof Guard Banner
+    let is_video_target = matches!(
+        app.conv_format.as_str(),
+        "MP4" | "MKV" | "AVI" | "MOV" | "WEBM" | "GIF"
+    );
+    let has_audio_only = app.conv_files.iter().any(|f| {
+        f.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| AUDIO_ONLY_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+            .unwrap_or(false)
+    });
+    if is_video_target && has_audio_only {
+        Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(
+                p.warning.r(),
+                p.warning.g(),
+                p.warning.b(),
+                26,
+            ))
+            .stroke(Stroke::new(1.0_f32, p.warning))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_width((cw - 30.0).max(200.0));
+                ui.horizontal(|ui| {
+                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+                    paint_icon(ui.painter(), "alert", ir.center(), 15.0, p.warning);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(tr(lang, "conv.audio_to_video_warn"))
+                                .color(p.warning)
+                                .size(12.0),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+        ui.add_space(8.0);
     }
 
     // 4. Dynamic Format Options + Save To Card

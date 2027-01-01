@@ -959,6 +959,176 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
         (Lang::En, "mmd.audio_loaded") => "Audio loaded — press Play to preview",
         (Lang::Ja, "mmd.audio_loaded") => "音声を読み込みました（再生で試聴）",
 
+        // Dialogs
+        (Lang::ZhTw, "dlg.ok") => "確定",
+        (Lang::ZhCn, "dlg.ok") => "确定",
+        (Lang::En, "dlg.ok") => "OK",
+        (Lang::Ja, "dlg.ok") => "OK",
+
+        (Lang::ZhTw, "dlg.copy_error") => "複製錯誤",
+        (Lang::ZhCn, "dlg.copy_error") => "复制错误",
+        (Lang::En, "dlg.copy_error") => "Copy Error",
+        (Lang::Ja, "dlg.copy_error") => "エラーをコピー",
+
+        (Lang::ZhTw, "dlg.copied") => "已複製",
+        (Lang::ZhCn, "dlg.copied") => "已复制",
+        (Lang::En, "dlg.copied") => "Copied",
+        (Lang::Ja, "dlg.copied") => "コピー済み",
+
+        (Lang::ZhTw, "dlg.parse_failed") => "網址解析失敗",
+        (Lang::ZhCn, "dlg.parse_failed") => "网址解析失败",
+        (Lang::En, "dlg.parse_failed") => "URL Parse Failed",
+        (Lang::Ja, "dlg.parse_failed") => "URL 解析エラー",
+
+        (Lang::ZhTw, "dlg.input_needed") => "請先輸入來源",
+        (Lang::ZhCn, "dlg.input_needed") => "请先输入来源",
+        (Lang::En, "dlg.input_needed") => "Input Required",
+        (Lang::Ja, "dlg.input_needed") => "入力が必要です",
+
+        (Lang::ZhTw, "dlg.dir_missing") => "找不到資料夾",
+        (Lang::ZhCn, "dlg.dir_missing") => "找不到文件夹",
+        (Lang::En, "dlg.dir_missing") => "Folder Not Found",
+        (Lang::Ja, "dlg.dir_missing") => "フォルダが見つかりません",
+
+        (Lang::ZhTw, "dlg.export_failed") => "匯出失敗",
+        (Lang::ZhCn, "dlg.export_failed") => "导出失败",
+        (Lang::En, "dlg.export_failed") => "Export Failed",
+        (Lang::Ja, "dlg.export_failed") => "エクスポート失敗",
+
+        (Lang::ZhTw, "dlg.save_failed") => "儲存失敗",
+        (Lang::ZhCn, "dlg.save_failed") => "保存失败",
+        (Lang::En, "dlg.save_failed") => "Save Failed",
+        (Lang::Ja, "dlg.save_failed") => "保存失敗",
+
+        (Lang::ZhTw, "dlg.invalid_trim") => "剪裁時間無效",
+        (Lang::ZhCn, "dlg.invalid_trim") => "剪裁时间无效",
+        (Lang::En, "dlg.invalid_trim") => "Invalid Trim Range",
+        (Lang::Ja, "dlg.invalid_trim") => "トリミング範囲エラー",
+
+        // Download active card
+        (Lang::ZhTw, "dl.view_queue") => "查看佇列",
+        (Lang::ZhCn, "dl.view_queue") => "查看队列",
+        (Lang::En, "dl.view_queue") => "View Queue",
+        (Lang::Ja, "dl.view_queue") => "キューを表示",
+
+        (Lang::ZhTw, "dl.cancel") => "取消",
+        (Lang::ZhCn, "dl.cancel") => "取消",
+        (Lang::En, "dl.cancel") => "Cancel",
+        (Lang::Ja, "dl.cancel") => "キャンセル",
+
+        (Lang::ZhTw, "dl.active_title") => "進行中下載",
+        (Lang::ZhCn, "dl.active_title") => "进行中下载",
+        (Lang::En, "dl.active_title") => "Active Download",
+        (Lang::Ja, "dl.active_title") => "ダウンロード進行中",
+
+        // Converter table & guard
+        (Lang::ZhTw, "conv.col_name") => "檔名",
+        (Lang::ZhCn, "conv.col_name") => "文件名",
+        (Lang::En, "conv.col_name") => "File Name",
+        (Lang::Ja, "conv.col_name") => "ファイル名",
+
+        (Lang::ZhTw, "conv.col_fmt") => "格式",
+        (Lang::ZhCn, "conv.col_fmt") => "格式",
+        (Lang::En, "conv.col_fmt") => "Format",
+        (Lang::Ja, "conv.col_fmt") => "形式",
+
+        (Lang::ZhTw, "conv.col_spec") => "規格",
+        (Lang::ZhCn, "conv.col_spec") => "规格",
+        (Lang::En, "conv.col_spec") => "Spec",
+        (Lang::Ja, "conv.col_spec") => "スペック",
+
+        (Lang::ZhTw, "conv.col_dur") => "時長",
+        (Lang::ZhCn, "conv.col_dur") => "时长",
+        (Lang::En, "conv.col_dur") => "Duration",
+        (Lang::Ja, "conv.col_dur") => "長さ",
+
+        (Lang::ZhTw, "conv.col_size") => "大小",
+        (Lang::ZhCn, "conv.col_size") => "大小",
+        (Lang::En, "conv.col_size") => "Size",
+        (Lang::Ja, "conv.col_size") => "サイズ",
+
+        (Lang::ZhTw, "conv.col_status") => "狀態",
+        (Lang::ZhCn, "conv.col_status") => "状态",
+        (Lang::En, "conv.col_status") => "Status",
+        (Lang::Ja, "conv.col_status") => "状態",
+
+        (Lang::ZhTw, "conv.status_ready") => "就緒",
+        (Lang::ZhCn, "conv.status_ready") => "就绪",
+        (Lang::En, "conv.status_ready") => "Ready",
+        (Lang::Ja, "conv.status_ready") => "待機中",
+
+        (Lang::ZhTw, "conv.audio_to_video_warn") => "偵測到純音訊檔案：轉換為影片或 GIF 格式時將自動搭配靜態黑畫面或可能無法如預期呈現。",
+        (Lang::ZhCn, "conv.audio_to_video_warn") => "检测到纯音频文件：转换为视频或 GIF 格式时将自动搭配静态黑画面或可能无法如预期呈现。",
+        (Lang::En, "conv.audio_to_video_warn") => "Audio-only file detected: converting to video or GIF may produce a static black frame or fail.",
+        (Lang::Ja, "conv.audio_to_video_warn") => "音声のみファイルを検出しました：動画や GIF への変換では静止黒画面になるか失敗する場合があります。",
+
+        (Lang::ZhTw, "conv.cancel_batch") => "取消批次",
+        (Lang::ZhCn, "conv.cancel_batch") => "取消批次",
+        (Lang::En, "conv.cancel_batch") => "Cancel Batch",
+        (Lang::Ja, "conv.cancel_batch") => "一括キャンセル",
+
+        (Lang::ZhTw, "conv.batch_running") => "批次轉檔進行中",
+        (Lang::ZhCn, "conv.batch_running") => "批量转档进行中",
+        (Lang::En, "conv.batch_running") => "Batch Conversion Running",
+        (Lang::Ja, "conv.batch_running") => "一括変換を実行中",
+
+        // Compressor metrics & calc
+        (Lang::ZhTw, "comp.m_size") => "原始大小",
+        (Lang::ZhCn, "comp.m_size") => "原始大小",
+        (Lang::En, "comp.m_size") => "Original Size",
+        (Lang::Ja, "comp.m_size") => "元サイズ",
+
+        (Lang::ZhTw, "comp.m_dur") => "總時長",
+        (Lang::ZhCn, "comp.m_dur") => "总时长",
+        (Lang::En, "comp.m_dur") => "Duration",
+        (Lang::Ja, "comp.m_dur") => "再生時間",
+
+        (Lang::ZhTw, "comp.m_res") => "解析度",
+        (Lang::ZhCn, "comp.m_res") => "分辨率",
+        (Lang::En, "comp.m_res") => "Resolution",
+        (Lang::Ja, "comp.m_res") => "解像度",
+
+        (Lang::ZhTw, "comp.m_fps") => "影格率 (FPS)",
+        (Lang::ZhCn, "comp.m_fps") => "帧率 (FPS)",
+        (Lang::En, "comp.m_fps") => "Frame Rate",
+        (Lang::Ja, "comp.m_fps") => "フレームレート",
+
+        (Lang::ZhTw, "comp.m_vbr") => "視訊位元率",
+        (Lang::ZhCn, "comp.m_vbr") => "视频码率",
+        (Lang::En, "comp.m_vbr") => "Video Bitrate",
+        (Lang::Ja, "comp.m_vbr") => "映像ビットレート",
+
+        (Lang::ZhTw, "comp.m_abr") => "音訊位元率",
+        (Lang::ZhCn, "comp.m_abr") => "音频码率",
+        (Lang::En, "comp.m_abr") => "Audio Bitrate",
+        (Lang::Ja, "comp.m_abr") => "音声ビットレート",
+
+        (Lang::ZhTw, "comp.target_calc") => "自動反推",
+        (Lang::ZhCn, "comp.target_calc") => "自动反推",
+        (Lang::En, "comp.target_calc") => "Auto calc",
+        (Lang::Ja, "comp.target_calc") => "自動計算",
+
+        (Lang::ZhTw, "comp.running") => "壓縮任務進行中",
+        (Lang::ZhCn, "comp.running") => "压缩任务进行中",
+        (Lang::En, "comp.running") => "Compression Running",
+        (Lang::Ja, "comp.running") => "圧縮を実行中",
+
+        // Tasks empty state & toast
+        (Lang::ZhTw, "tasks.empty_sub") => "開始下載影音、批次轉檔或壓縮檔案後，所有背景進度與紀錄都會即時顯示在這裡。",
+        (Lang::ZhCn, "tasks.empty_sub") => "开始下载影音、批量转档或压缩文件后，所有后台进度与记录都会实时显示在这里。",
+        (Lang::En, "tasks.empty_sub") => "Start a download, batch conversion, or compression job to track progress and history here.",
+        (Lang::Ja, "tasks.empty_sub") => "ダウンロード・変換・圧縮を開始すると、進捗と履歴がここに表示されます。",
+
+        (Lang::ZhTw, "tasks.go_dl") => "前往影音下載",
+        (Lang::ZhCn, "tasks.go_dl") => "前往影音下载",
+        (Lang::En, "tasks.go_dl") => "Go to Downloader",
+        (Lang::Ja, "tasks.go_dl") => "ダウンロードへ移動",
+
+        (Lang::ZhTw, "tasks.cleared_msg") => "已清除已結束任務：",
+        (Lang::ZhCn, "tasks.cleared_msg") => "已清除已结束任务：",
+        (Lang::En, "tasks.cleared_msg") => "Cleared finished tasks: ",
+        (Lang::Ja, "tasks.cleared_msg") => "完了タスクを削除しました: ",
+
         _ => "",
     }
 }
@@ -980,6 +1150,15 @@ mod tests {
             "modal.type", "modal.format", "modal.source", "modal.created", "modal.output",
             "tasks.mmd_ok", "scale.auto", "mmd.audio_loaded",
             "set.ytdlp_ch_stable", "set.ytdlp_ch_nightly", "set.ytdlp_ch_master",
+            "dlg.ok", "dlg.copy_error", "dlg.copied", "dlg.parse_failed", "dlg.input_needed",
+            "dlg.dir_missing", "dlg.export_failed", "dlg.save_failed", "dlg.invalid_trim",
+            "dl.view_queue", "dl.cancel", "dl.active_title",
+            "conv.col_name", "conv.col_fmt", "conv.col_spec", "conv.col_dur",
+            "conv.col_size", "conv.col_status", "conv.status_ready",
+            "conv.audio_to_video_warn", "conv.cancel_batch", "conv.batch_running",
+            "comp.m_size", "comp.m_dur", "comp.m_res", "comp.m_fps",
+            "comp.m_vbr", "comp.m_abr", "comp.target_calc", "comp.running",
+            "tasks.empty_sub", "tasks.go_dl", "tasks.cleared_msg",
         ];
         for lang in Lang::ALL {
             for k in keys {

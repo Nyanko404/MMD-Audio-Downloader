@@ -1,14 +1,15 @@
 use crate::core::i18n::tr;
 use crate::core::task_manager::TaskStatus;
 use crate::core::url_utils::format_bytes;
-use crate::ui::app::{ActiveView, MmdApp};
+use crate::ui::app::{ActiveView, AlertKind, MmdApp};
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    render_badge_pill, render_card, render_hero, render_icon_btn, render_slim_progress_bar,
+    render_badge_pill, render_card, render_hero, render_icon_btn, render_primary_btn_with_icon,
+    render_slim_progress_bar,
 };
 use eframe::egui::{self, Align, CornerRadius, Layout, RichText, Stroke, Vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
     render_hero(
@@ -47,15 +48,25 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                     {
                         match app.task_mgr.export_history_json(&path) {
                             Ok(_) => app.show_toast(tr(lang, "toast.history_exported"), p.success),
-                            Err(e) => app.show_toast(e, p.danger),
+                            Err(e) => app.show_dialog(AlertKind::Error, tr(lang, "dlg.export_failed"), e),
                         }
                     }
                 }
                 if render_icon_btn(ui, p, "trash", tr(lang, "tasks.clear"), Vec2::new(108.0, 32.0), false) {
+                    let cleared = done_n + fail_n;
                     app.task_mgr.clear_finished();
+                    app.show_toast(format!("{}{cleared}", tr(lang, "tasks.cleared_msg")), p.accent);
                 }
                 if render_icon_btn(ui, p, "folder", tr(lang, "tasks.open_dir"), Vec2::new(118.0, 32.0), false) {
-                    let _ = open::that(&app.cfg.output_dir);
+                    if Path::new(&app.cfg.output_dir).exists() {
+                        let _ = open::that(&app.cfg.output_dir);
+                    } else {
+                        app.show_dialog(
+                            AlertKind::Warning,
+                            tr(lang, "dlg.dir_missing"),
+                            app.cfg.output_dir.clone(),
+                        );
+                    }
                 }
             });
         });
@@ -125,9 +136,45 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         .collect();
 
     if filtered.is_empty() {
+        let mut go_dl = false;
         render_card(ui, p, cw, |ui| {
-            ui.label(RichText::new(tr(lang, "tasks.empty")).color(p.text_muted).size(12.5));
+            ui.vertical_centered(|ui| {
+                ui.add_space(26.0);
+                let (ir, _) = ui.allocate_exact_size(Vec2::splat(56.0), egui::Sense::hover());
+                ui.painter().circle_filled(ir.center(), 28.0, p.accent_soft);
+                paint_icon(ui.painter(), "tasks", ir.center(), 24.0, p.accent_title);
+                ui.add_space(12.0);
+                ui.label(
+                    RichText::new(tr(lang, "tasks.empty"))
+                        .color(p.text_primary)
+                        .strong()
+                        .size(15.0),
+                );
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(tr(lang, "tasks.empty_sub"))
+                            .color(p.text_muted)
+                            .size(12.5),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(16.0);
+                if render_primary_btn_with_icon(
+                    ui,
+                    p,
+                    Some("download"),
+                    tr(lang, "tasks.go_dl"),
+                    190.0,
+                ) {
+                    go_dl = true;
+                }
+                ui.add_space(24.0);
+            });
         });
+        if go_dl {
+            app.view = ActiveView::Download;
+        }
         return;
     }
 

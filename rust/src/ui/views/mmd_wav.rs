@@ -1,13 +1,13 @@
 use crate::core::ffmpeg::{ConvertOptions, MmdWavOptions};
 use crate::core::i18n::tr;
 use crate::core::url_utils::{format_time, parse_time_to_seconds};
-use crate::ui::app::{media_exts, MmdApp};
+use crate::ui::app::{media_exts, AlertKind, MmdApp};
 use crate::ui::icons::paint_icon;
-use crate::ui::theme::{display_font, Palette};
+use crate::ui::theme::{self, display_font, Palette};
 use crate::ui::widgets::{
     render_card, render_card_header, render_hero, render_icon_btn, render_or_divider,
-    render_primary_btn_with_icon, styled_checkbox, styled_dropdown, styled_slim_slider,
-    styled_text_input,
+    render_primary_btn_with_icon, render_toggle_btn, styled_checkbox, styled_dropdown,
+    styled_slim_slider, styled_text_input,
 };
 use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2};
 use std::path::PathBuf;
@@ -92,8 +92,14 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
 
     // 2. Collapsible Advanced Params Toggle + Primary CTA
     ui.add_space(10.0);
+    let adv_raw = ui
+        .ctx()
+        .animate_bool_with_time(egui::Id::new("mmd_adv_open"), app.mmd_show_adv, 0.20);
+    let adv_t = theme::ease_out_cubic(adv_raw);
+    if adv_raw > 0.0 && adv_raw < 1.0 {
+        ui.ctx().request_repaint();
+    }
     ui.horizontal(|ui| {
-        let adv_t = ui.ctx().animate_bool_with_time(egui::Id::new("mmd_adv_open"), app.mmd_show_adv, 0.20);
         let arrow = if app.mmd_show_adv { "▼" } else { "▶" };
         let lbl = format!(
             "{} ({:.1} kHz · {} · {:+.1} dB)  {arrow}",
@@ -102,10 +108,9 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             if app.mmd_ch == 2 { tr(lang, "opt.stereo") } else { tr(lang, "opt.mono") },
             app.mmd_gain
         );
-        if render_icon_btn(ui, p, "sliders", &lbl, Vec2::new(260.0, 38.0), true) {
+        if render_toggle_btn(ui, p, Some("sliders"), &lbl, app.mmd_show_adv, Vec2::new(260.0, 38.0)) {
             app.mmd_show_adv = !app.mmd_show_adv;
         }
-        let _ = adv_t;
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if render_primary_btn_with_icon(ui, p, Some("waveform"), tr(lang, "mmd.cta"), 252.0) {
@@ -145,7 +150,11 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
 
                 match trim_res {
                     Err(()) => {
-                        app.show_toast(tr(lang, "toast.invalid_trim"), p.warning);
+                        app.show_dialog(
+                            AlertKind::Warning,
+                            tr(lang, "dlg.invalid_trim"),
+                            tr(lang, "toast.invalid_trim"),
+                        );
                     }
                     Ok((trim_start, trim_end)) => {
                         let opts = MmdWavOptions {
@@ -172,7 +181,11 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                             );
                             app.show_toast(tr(lang, "toast.mmd_dl_started"), p.success);
                         } else {
-                            app.show_toast(tr(lang, "toast.need_url_or_file"), p.warning);
+                            app.show_dialog(
+                                AlertKind::Warning,
+                                tr(lang, "dlg.input_needed"),
+                                tr(lang, "toast.need_url_or_file"),
+                            );
                         }
                     }
                 }
@@ -180,9 +193,18 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         });
     });
 
-    if app.mmd_show_adv {
-        ui.add_space(6.0);
-        render_card(ui, p, cw, |ui| {
+    if adv_t > 0.01 {
+        ui.add_space(6.0 * adv_t);
+        let clip_top = ui.cursor().min;
+        let max_h = 166.0 * adv_t;
+        let clip_rect = egui::Rect::from_min_size(clip_top, Vec2::new(cw, max_h));
+        let mut child_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(clip_top, Vec2::new(cw, 200.0))),
+        );
+        child_ui.set_clip_rect(clip_rect);
+        child_ui.set_opacity(adv_t.clamp(0.0, 1.0));
+        render_card(&mut child_ui, p, cw, |ui| {
             render_card_header(
                 ui,
                 p,
@@ -237,6 +259,8 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 styled_checkbox(ui, p, &mut app.mmd_normalize, tr(lang, "mmd.chk_norm"));
             });
         });
+        let full_h = (child_ui.min_rect().height() + 4.0).min(190.0);
+        ui.allocate_exact_size(Vec2::new(cw, full_h * adv_t), egui::Sense::hover());
     }
 
     // 3. MMD Verification Result Banner (appears after completing a WAV task)
@@ -257,11 +281,27 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button(tr(lang, "common.open_dir")).clicked() {
                             if let Some(parent) = path.parent() {
-                                let _ = open::that(parent);
+                                if parent.exists() {
+                                    let _ = open::that(parent);
+                                } else {
+                                    app.show_dialog(
+                                        AlertKind::Warning,
+                                        tr(lang, "dlg.dir_missing"),
+                                        parent.display().to_string(),
+                                    );
+                                }
                             }
                         }
                         if ui.button(tr(lang, "mmd.open_file")).clicked() {
-                            let _ = open::that(&path);
+                            if path.exists() {
+                                let _ = open::that(&path);
+                            } else {
+                                app.show_dialog(
+                                    AlertKind::Warning,
+                                    tr(lang, "dlg.dir_missing"),
+                                    path.display().to_string(),
+                                );
+                            }
                         }
                     });
                 });

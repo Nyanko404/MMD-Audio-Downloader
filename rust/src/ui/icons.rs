@@ -260,6 +260,16 @@ pub fn paint_icon(painter: &Painter, name: &str, center: Pos2, size: f32, color:
             painter.line_segment([Pos2::new(center.x - r * 0.55, center.y - r * 0.22), Pos2::new(center.x, center.y + r * 0.34)], s);
             painter.line_segment([Pos2::new(center.x, center.y + r * 0.34), Pos2::new(center.x + r * 0.55, center.y - r * 0.22)], s);
         }
+        "close" => {
+            let d = r * 0.68;
+            painter.line_segment([center + Vec2::new(-d, -d), center + Vec2::new(d, d)], s);
+            painter.line_segment([center + Vec2::new(-d, d), center + Vec2::new(d, -d)], s);
+        }
+        "alert" => {
+            painter.circle_stroke(center, r * 0.88, s);
+            painter.line_segment([center + Vec2::new(0.0, -r * 0.45), center + Vec2::new(0.0, r * 0.14)], s);
+            painter.circle_filled(center + Vec2::new(0.0, r * 0.44), (size * 0.08).max(1.2), color);
+        }
         "brand" => {
             painter.circle_filled(center, r * 1.05, color);
             let ear_l = vec![

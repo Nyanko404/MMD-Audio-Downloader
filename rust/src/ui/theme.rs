@@ -5,10 +5,10 @@ use std::path::Path;
 
 pub const ACCENT_PRESETS: [(&str, &str); 5] = [
     ("緋紅玫瑰 (預設)", "#AF485B"),
-    ("櫻霧粉紅", "#E17B93"),
+    ("櫻霧粉紅", "#C96B7D"),
     ("青綠 (初音綠)", "#00B89C"),
-    ("典雅靛藍", "#3B7DD8"),
-    ("暮光紫藤", "#7E57C2"),
+    ("典雅靛藍", "#3B6EA5"),
+    ("暮光紫藤", "#7B5EA7"),
 ];
 
 #[derive(Debug, Clone, Copy)]

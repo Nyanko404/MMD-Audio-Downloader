@@ -1,13 +1,15 @@
 use crate::core::config::save_config;
 use crate::core::downloader;
 use crate::core::i18n::{tr, Lang, ALL_FORMAT_KEYS};
-use crate::ui::app::MmdApp;
+use crate::ui::app::{AlertKind, MmdApp};
+use crate::ui::icons::paint_icon;
 use crate::ui::theme::{self, Palette, ACCENT_PRESETS};
 use crate::ui::widgets::{
     render_card, render_card_header, render_hero, render_icon_btn, render_primary_btn,
     styled_checkbox, styled_dropdown, styled_slim_slider, styled_text_input,
 };
-use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Pos2, RichText, Stroke, Vec2};
+use std::path::Path;
 use std::thread;
 
 pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
@@ -35,7 +37,15 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 }
             }
             if render_icon_btn(ui, p, "folder", tr(lang, "common.open_dir"), Vec2::new(112.0, 36.0), false) {
-                let _ = open::that(&app.cfg.output_dir);
+                if Path::new(&app.cfg.output_dir).exists() {
+                    let _ = open::that(&app.cfg.output_dir);
+                } else {
+                    app.show_dialog(
+                        AlertKind::Warning,
+                        tr(lang, "dlg.dir_missing"),
+                        app.cfg.output_dir.clone(),
+                    );
+                }
             }
         });
     });
@@ -96,16 +106,23 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 for (i, (name, hex)) in ACCENT_PRESETS.iter().enumerate() {
                     let col = theme::parse_hex_color(hex);
                     let is_sel = app.cfg.accent_color.eq_ignore_ascii_case(hex);
-                    if ui
-                        .add_sized(
-                            [sw, 32.0],
-                            egui::Button::new(RichText::new(*name).color(Color32::WHITE).strong().size(12.0))
-                                .fill(col)
-                                .stroke(if is_sel { Stroke::new(2.0_f32, p.text_primary) } else { Stroke::NONE })
-                                .corner_radius(CornerRadius::same(8)),
-                        )
-                        .clicked()
-                    {
+                    let resp = ui.add_sized(
+                        [sw, 32.0],
+                        egui::Button::new(RichText::new(*name).color(Color32::WHITE).strong().size(12.0))
+                            .fill(col)
+                            .stroke(if is_sel { Stroke::new(2.0_f32, p.text_primary) } else { Stroke::NONE })
+                            .corner_radius(CornerRadius::same(8)),
+                    );
+                    if is_sel {
+                        paint_icon(
+                            ui.painter(),
+                            "check",
+                            Pos2::new(resp.rect.max.x - 16.0, resp.rect.center().y),
+                            13.0,
+                            Color32::WHITE,
+                        );
+                    }
+                    if resp.clicked() {
                         app.cfg.accent_color = (*hex).to_string();
                     }
                     if (i + 1) % 3 == 0 {
@@ -250,7 +267,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
         app.task_mgr.set_max_workers(app.cfg.max_concurrent_tasks);
         match save_config(&app.cfg) {
             Ok(_) => app.show_toast(tr(lang, "toast.settings_saved"), p.success),
-            Err(e) => app.show_toast(e, p.danger),
+            Err(e) => app.show_dialog(AlertKind::Error, tr(lang, "dlg.save_failed"), e),
         }
     }
 }

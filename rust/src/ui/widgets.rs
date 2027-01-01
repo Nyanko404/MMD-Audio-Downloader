@@ -186,6 +186,117 @@ pub fn render_icon_btn(
     resp.clicked()
 }
 
+pub fn render_toggle_btn(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: Option<&str>,
+    label: &str,
+    checked: bool,
+    min_size: Vec2,
+) -> bool {
+    let id = ui.next_auto_id();
+    let font = egui::FontId::proportional(12.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, p.text_primary);
+    let icon_gap = if icon.is_some() { 19.0 } else { 0.0 };
+    let desired = Vec2::new(
+        min_size.x.max(icon_gap + galley.size().x + 28.0),
+        min_size.y.max(32.0),
+    );
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let chk_t = ui.ctx().animate_bool_with_time(id.with("c"), checked, 0.14);
+    let hov_t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("h"), resp.hovered(), 0.14);
+    let press_t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("p"), resp.is_pointer_button_down_on(), 0.09);
+
+    let bg_un = theme::blend(p.bg_card_alt, p.bg_hover, hov_t);
+    let fill = theme::blend(bg_un, p.accent_soft, chk_t);
+    let br_un = theme::blend(p.border, p.border_strong, hov_t);
+    let border_col = theme::blend(br_un, p.accent, chk_t);
+    let stroke_w = 1.0_f32 + 0.5_f32 * chk_t;
+    let base_r = 18.0_f32 - 6.0_f32 * chk_t;
+    let radius = (base_r - (base_r - 10.0).max(0.0) * press_t).round() as u8;
+    let fg = theme::blend(
+        theme::blend(p.text_primary, p.accent_title, hov_t * 0.5),
+        p.accent_title,
+        chk_t,
+    );
+
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(radius),
+        fill,
+        Stroke::new(stroke_w, border_col),
+        egui::StrokeKind::Inside,
+    );
+    let total_w = icon_gap + galley.size().x;
+    let sx = rect.center().x - total_w * 0.5;
+    if let Some(ic) = icon {
+        paint_icon(painter, ic, Pos2::new(sx + 6.5, rect.center().y), 13.5, fg);
+    }
+    painter.galley(
+        Pos2::new(sx + icon_gap, rect.center().y - galley.size().y * 0.5),
+        galley,
+        fg,
+    );
+    resp.clicked()
+}
+
+pub fn render_danger_btn(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    icon: &str,
+    label: &str,
+    min_size: Vec2,
+) -> bool {
+    let id = ui.next_auto_id();
+    let font = egui::FontId::proportional(12.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, p.danger);
+    let icon_gap = if icon.is_empty() { 0.0 } else { 19.0 };
+    let desired = Vec2::new(
+        min_size.x.max(icon_gap + galley.size().x + 26.0),
+        min_size.y.max(32.0),
+    );
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let hov_t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("h"), resp.hovered(), 0.14);
+    let press_t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("p"), resp.is_pointer_button_down_on(), 0.09);
+
+    let alpha = (28.0 + 27.0 * hov_t + 20.0 * press_t).round() as u8;
+    let fill = Color32::from_rgba_unmultiplied(p.danger.r(), p.danger.g(), p.danger.b(), alpha);
+    let radius = (16.0 - 6.0 * press_t).round() as u8;
+
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(radius),
+        fill,
+        Stroke::new(1.0_f32, p.danger),
+        egui::StrokeKind::Inside,
+    );
+    let total_w = icon_gap + galley.size().x;
+    let sx = rect.center().x - total_w * 0.5;
+    if !icon.is_empty() {
+        paint_icon(painter, icon, Pos2::new(sx + 6.5, rect.center().y), 13.0, p.danger);
+    }
+    painter.galley(
+        Pos2::new(sx + icon_gap, rect.center().y - galley.size().y * 0.5),
+        galley,
+        p.danger,
+    );
+    resp.clicked()
+}
+
 pub fn render_slim_progress_bar(
     ui: &mut egui::Ui,
     p: &Palette,

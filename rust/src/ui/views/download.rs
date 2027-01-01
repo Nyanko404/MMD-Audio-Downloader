@@ -1,15 +1,17 @@
 use crate::core::downloader;
 use crate::core::ffmpeg::{ConvertOptions, MmdWavOptions};
 use crate::core::i18n::tr;
+use crate::core::task_manager::TaskStatus;
 use crate::core::url_utils::format_time;
-use crate::ui::app::MmdApp;
+use crate::ui::app::{ActiveView, AlertKind, MmdApp};
 use crate::ui::icons::paint_icon;
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{
-    render_card, render_format_grid, render_hero, render_icon_btn, render_primary_btn_with_icon,
+    render_badge_pill, render_card, render_danger_btn, render_format_grid, render_hero,
+    render_icon_btn, render_primary_btn_with_icon, render_slim_progress_bar, render_toggle_btn,
     styled_checkbox, styled_dropdown, styled_text_input,
 };
-use eframe::egui::{self, Color32, CornerRadius, Pos2, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2};
 use std::path::PathBuf;
 use std::thread;
 
@@ -31,7 +33,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 app.show_toast(format!("Parsed: {}", info.title), p.success);
                 app.dl_parsed = Some(info);
             }
-            Err(e) => app.show_toast(e, p.danger),
+            Err(e) => app.show_dialog(AlertKind::Error, tr(app.lang, "dlg.parse_failed"), e),
         }
     }
 
@@ -39,78 +41,102 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
     let mut start_parse = false;
     let mut paste_dl = false;
 
-    // 1. Single-row URL bar matching original Python app
+    // 1. Single-row URL bar (always visible) + expandable batch box + hero parsed preview card
+    let batch_raw = ui
+        .ctx()
+        .animate_bool_with_time(egui::Id::new("dl_batch_open"), app.dl_batch_mode, 0.18);
+    let batch_t = theme::ease_out_cubic(batch_raw);
+    if batch_raw > 0.0 && batch_raw < 1.0 {
+        ui.ctx().request_repaint();
+    }
+
     render_card(ui, p, cw, |ui| {
-        if !app.dl_batch_mode {
-            let inner = ui.available_width();
-            let input_w = (inner - 24.0 - 74.0 - 112.0 - 104.0 - 32.0).max(140.0);
-            ui.horizontal(|ui| {
-                let (ir, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
-                paint_icon(ui.painter(), "link", ir.center(), 15.0, p.text_secondary);
-                styled_text_input(ui, p, &mut app.dl_url, tr(lang, "dl.url_ph"), input_w);
-                if render_icon_btn(ui, p, "clipboard", tr(lang, "dl.paste_short"), Vec2::new(76.0, 36.0), false) {
-                    paste_dl = true;
-                }
-                if render_icon_btn(ui, p, "list", tr(lang, "dl.batch"), Vec2::new(112.0, 36.0), false) {
-                    app.dl_batch_mode = true;
-                }
-                let parse_btn = ui.add_enabled(
-                    !app.dl_parsing,
-                    egui::Button::new(
-                        RichText::new(if app.dl_parsing { "   ..." } else { "   " })
-                            .color(Color32::WHITE)
-                            .strong()
-                            .size(12.5),
-                    )
-                    .fill(p.accent)
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::same(10))
-                    .min_size(Vec2::new(104.0, 36.0)),
-                );
-                let plbl = if app.dl_parsing { "..." } else { tr(lang, "dl.parse") };
-                paint_icon(ui.painter(), "search", Pos2::new(parse_btn.rect.min.x + 18.0, parse_btn.rect.center().y), 13.0, Color32::WHITE);
-                ui.painter().text(
-                    Pos2::new(parse_btn.rect.min.x + 31.0, parse_btn.rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    plbl,
-                    egui::FontId::proportional(12.5),
-                    Color32::WHITE,
-                );
-                if parse_btn.clicked() {
-                    start_parse = true;
-                }
-            });
-        } else {
-            let batch_count = app.dl_batch_urls.lines().filter(|l| !l.trim().is_empty()).count();
+        let inner = ui.available_width();
+        let input_w = (inner - 24.0 - 74.0 - 112.0 - 104.0 - 32.0).max(140.0);
+        ui.horizontal(|ui| {
+            let (ir, _) = ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
+            paint_icon(ui.painter(), "link", ir.center(), 15.0, p.text_secondary);
+            styled_text_input(ui, p, &mut app.dl_url, tr(lang, "dl.url_ph"), input_w);
+            if render_icon_btn(ui, p, "clipboard", tr(lang, "dl.paste_short"), Vec2::new(76.0, 36.0), false) {
+                paste_dl = true;
+            }
+            if render_toggle_btn(ui, p, Some("list"), tr(lang, "dl.batch"), app.dl_batch_mode, Vec2::new(112.0, 36.0)) {
+                app.dl_batch_mode = !app.dl_batch_mode;
+            }
+            let parse_btn = ui.add_enabled(
+                !app.dl_parsing,
+                egui::Button::new(
+                    RichText::new(if app.dl_parsing { "   ..." } else { "   " })
+                        .color(Color32::WHITE)
+                        .strong()
+                        .size(12.5),
+                )
+                .fill(p.accent)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(10))
+                .min_size(Vec2::new(104.0, 36.0)),
+            );
+            let plbl = if app.dl_parsing { "..." } else { tr(lang, "dl.parse") };
+            paint_icon(ui.painter(), "search", Pos2::new(parse_btn.rect.min.x + 18.0, parse_btn.rect.center().y), 13.0, Color32::WHITE);
+            ui.painter().text(
+                Pos2::new(parse_btn.rect.min.x + 31.0, parse_btn.rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                plbl,
+                egui::FontId::proportional(12.5),
+                Color32::WHITE,
+            );
+            if parse_btn.clicked() {
+                start_parse = true;
+            }
+        });
+
+        if batch_t > 0.01 {
+            ui.add_space(8.0 * batch_t);
+            let batch_count = app
+                .dl_batch_urls
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .count();
+            let box_h = 84.0 * batch_t;
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("{} ({batch_count})", tr(lang, "dl.batch")))
                         .color(p.accent_title)
-                        .strong(),
+                        .strong()
+                        .size(12.0),
                 );
-                if ui.button(tr(lang, "common.close")).clicked() {
-                    app.dl_batch_mode = false;
-                }
             });
             ui.add_sized(
-                [ui.available_width(), 82.0],
+                [ui.available_width(), box_h.max(24.0)],
                 egui::TextEdit::multiline(&mut app.dl_batch_urls).hint_text("https://...\nhttps://..."),
             );
         }
 
         if let Some(info) = &app.dl_parsed {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(format!(
-                    "[{}] {} — {} ({})",
-                    info.extractor,
-                    info.title,
-                    info.uploader,
-                    format_time(info.duration)
-                ))
-                .color(p.success)
-                .size(12.0),
-            );
+            ui.add_space(10.0);
+            Frame::new()
+                .fill(p.accent_soft)
+                .stroke(Stroke::new(1.0_f32, p.accent))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width((ui.available_width() - 4.0).max(160.0));
+                    ui.horizontal(|ui| {
+                        render_badge_pill(ui, p, &info.extractor, p.accent);
+                        ui.label(
+                            RichText::new(&info.title)
+                                .color(p.text_primary)
+                                .strong()
+                                .size(14.0),
+                        );
+                    });
+                    ui.add_space(3.0);
+                    ui.label(
+                        RichText::new(format!("{} · {}", info.uploader, format_time(info.duration)))
+                            .color(p.text_secondary)
+                            .size(12.0),
+                    );
+                });
         }
     });
 
@@ -260,7 +286,11 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
             vec![]
         };
         if urls.is_empty() {
-            app.show_toast(tr(lang, "toast.need_url"), p.warning);
+            app.show_dialog(
+                AlertKind::Warning,
+                tr(lang, "dlg.input_needed"),
+                tr(lang, "toast.need_url"),
+            );
         } else {
             let count = urls.len();
             for u in urls {
@@ -273,6 +303,70 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 );
             }
             app.show_toast(format!("{} ({count})", tr(lang, "toast.dl_queued")), p.success);
+        }
+    }
+
+    // 5. Inline Active Download Progress Card (below CTA, matching download_view.py)
+    if let Some(active) = app
+        .task_mgr
+        .snapshot()
+        .into_iter()
+        .find(|t| {
+            matches!(t.status, TaskStatus::Queued | TaskStatus::Running)
+                && (t.kind == "影音下載" || t.kind == "MMD WAV")
+        })
+    {
+        ui.add_space(10.0);
+        let mut go_queue = false;
+        let mut cancel_id = None;
+        render_card(ui, p, cw, |ui| {
+            ui.horizontal(|ui| {
+                render_badge_pill(ui, p, tr(lang, "dl.active_title"), p.accent);
+                render_badge_pill(ui, p, &active.target_format, p.text_secondary);
+                ui.label(
+                    RichText::new(&active.title)
+                        .color(p.text_primary)
+                        .strong()
+                        .size(13.0),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{:.0}%", active.progress))
+                            .color(p.accent_title)
+                            .strong()
+                            .size(13.0),
+                    );
+                });
+            });
+            ui.add_space(6.0);
+            let anim_p = ui.ctx().animate_value_with_time(
+                egui::Id::new(("dl_inline_p", active.id)),
+                active.progress / 100.0,
+                0.15,
+            );
+            render_slim_progress_bar(ui, p, anim_p, p.accent, 8.0);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&active.message)
+                        .color(p.text_secondary)
+                        .size(11.8),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if render_danger_btn(ui, p, "stop", tr(lang, "dl.cancel"), Vec2::new(82.0, 32.0)) {
+                        cancel_id = Some(active.id);
+                    }
+                    if render_icon_btn(ui, p, "tasks", tr(lang, "dl.view_queue"), Vec2::new(104.0, 32.0), true) {
+                        go_queue = true;
+                    }
+                });
+            });
+        });
+        if let Some(id) = cancel_id {
+            app.task_mgr.cancel_task(id);
+        }
+        if go_queue {
+            app.view = ActiveView::Tasks;
         }
     }
 }

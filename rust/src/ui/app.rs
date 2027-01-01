@@ -9,14 +9,15 @@ use crate::ui::audio_player::AudioPreviewPlayer;
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::{self, apply_visuals, display_font, load_cjk_fonts, resolve_is_dark};
 use crate::ui::views;
-use crate::ui::widgets::{nav_button, render_icon_btn, styled_dropdown};
+use crate::ui::widgets::{nav_button, render_icon_btn, render_primary_btn, styled_dropdown};
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MEDIA_EXTS: &[&str] = &[
     "mp3", "mp4", "wav", "flac", "m4a", "mkv", "webm", "ogg", "aac", "mov", "avi", "gif", "opus",
@@ -36,10 +37,29 @@ pub enum ActiveView {
     Settings,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlertKind {
+    Error,
+    Warning,
+    #[allow(dead_code)]
+    Info,
+}
+
+#[derive(Debug, Clone)]
+pub struct AlertDialog {
+    pub kind: AlertKind,
+    pub title: String,
+    pub message: String,
+    pub copied_until: Option<Instant>,
+    pub opened_at: Instant,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastMsg {
-    text: String,
+    title: String,
+    message: String,
     color: Color32,
+    icon: &'static str,
     ttl: f32,
     max_ttl: f32,
 }
@@ -56,8 +76,11 @@ pub struct MmdApp {
     pub gpu_info: Arc<Mutex<Option<GpuInfo>>>,
     pub ffmpeg_ok: Arc<Mutex<Option<bool>>>,
     pub parse_result: Arc<Mutex<Option<Result<ParsedMediaInfo, String>>>>,
-    toast: Option<ToastMsg>,
+    pub conv_file_infos: Arc<Mutex<HashMap<PathBuf, MediaInfo>>>,
+    toasts: Vec<ToastMsg>,
+    pub alert_dialog: Option<AlertDialog>,
     pub detail_task: Option<TaskItem>,
+    pub is_fullscreen: bool,
 
     // View 01: MMD WAV
     pub mmd_url: String,
@@ -210,8 +233,11 @@ impl MmdApp {
             gpu_info,
             ffmpeg_ok,
             parse_result: Arc::new(Mutex::new(None)),
-            toast: None,
+            conv_file_infos: Arc::new(Mutex::new(HashMap::new())),
+            toasts: Vec::new(),
+            alert_dialog: None,
             detail_task: None,
+            is_fullscreen: false,
             mmd_url: String::new(),
             mmd_file: String::new(),
             mmd_trim_start: String::new(),
@@ -262,11 +288,64 @@ impl MmdApp {
     }
 
     pub fn show_toast(&mut self, text: impl Into<String>, color: Color32) {
-        self.toast = Some(ToastMsg {
-            text: text.into(),
+        let icon = if color.r() > color.g().saturating_add(40) {
+            "alert"
+        } else if color.g() > color.r().saturating_add(25) {
+            "check"
+        } else {
+            "info"
+        };
+        let msg = text.into();
+        if self.toasts.len() >= 4 {
+            self.toasts.remove(0);
+        }
+        self.toasts.push(ToastMsg {
+            title: String::new(),
+            message: msg,
             color,
-            ttl: 3.5,
-            max_ttl: 3.5,
+            icon,
+            ttl: 3.6,
+            max_ttl: 3.6,
+        });
+    }
+
+    pub fn show_dialog(
+        &mut self,
+        kind: AlertKind,
+        title: impl Into<String>,
+        message: impl Into<String>,
+    ) {
+        self.alert_dialog = Some(AlertDialog {
+            kind,
+            title: title.into(),
+            message: message.into(),
+            copied_until: None,
+            opened_at: Instant::now(),
+        });
+    }
+
+    pub fn probe_conv_files_async(&self, paths: Vec<PathBuf>) {
+        let missing: Vec<PathBuf> = if let Ok(map) = self.conv_file_infos.lock() {
+            paths
+                .into_iter()
+                .filter(|p| !map.contains_key(p))
+                .collect()
+        } else {
+            return;
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let ff = self.task_mgr.ffmpeg.clone();
+        let slot = self.conv_file_infos.clone();
+        thread::spawn(move || {
+            for p in missing {
+                if let Ok(info) = ff.probe_media(&p) {
+                    if let Ok(mut map) = slot.lock() {
+                        map.insert(p, info);
+                    }
+                }
+            }
         });
     }
 
@@ -344,12 +423,24 @@ impl MmdApp {
                 }
             }
             ActiveView::Converter => {
+                let mut added = Vec::new();
                 for p in paths {
                     if p.is_dir() {
-                        Self::collect_media_in_folder(&p, &mut self.conv_files);
+                        let mut found = Vec::new();
+                        Self::collect_media_in_folder(&p, &mut found);
+                        for fp in found {
+                            if !self.conv_files.contains(&fp) {
+                                added.push(fp.clone());
+                                self.conv_files.push(fp);
+                            }
+                        }
                     } else if !self.conv_files.contains(&p) {
+                        added.push(p.clone());
                         self.conv_files.push(p);
                     }
+                }
+                if !added.is_empty() {
+                    self.probe_conv_files_async(added);
                 }
             }
             ActiveView::Compressor => {
@@ -397,6 +488,22 @@ impl eframe::App for MmdApp {
         }
 
         self.handle_dropped_files(ctx);
+
+        // Keyboard shortcuts: F11 fullscreen toggle, Escape closes modals or exits fullscreen
+        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            self.is_fullscreen = !self.is_fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.alert_dialog.is_some() {
+                self.alert_dialog = None;
+            } else if self.detail_task.is_some() {
+                self.detail_task = None;
+            } else if self.is_fullscreen {
+                self.is_fullscreen = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            }
+        }
 
         // Auto-load newly finished MMD WAV verification result + audio preview
         if let Some((wav_path, msg, valid)) = self.task_mgr.take_latest_mmd_result() {
@@ -735,29 +842,209 @@ impl eframe::App for MmdApp {
                             });
                         });
                 });
-            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                close_dlg = true;
-            }
             if close_dlg {
                 self.detail_task = None;
             }
         }
 
-        // Floating Toast Notification with smooth slide-in & fade-out
-        if let Some(toast) = &mut self.toast {
-            let dt = ctx.input(|i| i.unstable_dt).min(0.1);
-            toast.ttl -= dt;
-            let text = toast.text.clone();
-            let col = toast.color;
-            let elapsed = (toast.max_ttl - toast.ttl).max(0.0);
-            if toast.ttl > 0.0 {
-                let in_t = (elapsed / 0.2).clamp(0.0, 1.0);
-                let out_t = (toast.ttl / 0.3).clamp(0.0, 1.0);
-                let alpha = in_t.min(out_t);
-                let ease_in = 1.0 - (1.0 - in_t).powi(3);
-                let y_off = -20.0 + (1.0 - ease_in) * 14.0;
+        // StyledDialog Alert Modal (Error / Warning / Info matching ui/components/styled_dialog.py)
+        if let Some(dlg) = self.alert_dialog.clone() {
+            let mut close_alert = false;
+            let mut mark_copied = false;
+            let anim = (dlg.opened_at.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
+            let ease = theme::ease_out_cubic(anim);
+            if anim < 1.0 {
                 ctx.request_repaint();
-                egui::Area::new(egui::Id::new("toast"))
+            }
+            let (badge_col, eyebrow, icon_name) = match dlg.kind {
+                AlertKind::Error => (p.danger, "ERROR", "alert"),
+                AlertKind::Warning => (p.warning, "WARNING", "alert"),
+                AlertKind::Info => (p.accent, "INFO", "info"),
+            };
+            let is_copied = dlg
+                .copied_until
+                .map(|t| Instant::now() < t)
+                .unwrap_or(false);
+            if is_copied {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
+
+            let screen = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("alert_scrim"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(screen.min)
+                .show(ctx, |ui| {
+                    let (_, sr) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                    ui.painter().rect_filled(
+                        screen,
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(0, 0, 0, (135.0 * ease) as u8),
+                    );
+                    if sr.clicked() {
+                        close_alert = true;
+                    }
+                });
+
+            let y_shift = (1.0 - ease) * 12.0;
+            egui::Area::new(egui::Id::new("alert_card"))
+                .order(egui::Order::Tooltip)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, y_shift))
+                .show(ctx, |ui| {
+                    let card_bg = Color32::from_rgba_unmultiplied(
+                        p.bg_card.r(),
+                        p.bg_card.g(),
+                        p.bg_card.b(),
+                        (255.0 * ease) as u8,
+                    );
+                    let card_br = Color32::from_rgba_unmultiplied(
+                        p.border_strong.r(),
+                        p.border_strong.g(),
+                        p.border_strong.b(),
+                        (255.0 * ease) as u8,
+                    );
+                    Frame::new()
+                        .fill(card_bg)
+                        .stroke(Stroke::new(1.5_f32, card_br))
+                        .corner_radius(CornerRadius::same(22))
+                        .inner_margin(egui::Margin::same(24))
+                        .shadow(egui::Shadow {
+                            offset: [0, 12],
+                            blur: 32,
+                            spread: 0,
+                            color: Color32::from_rgba_unmultiplied(0, 0, 0, (130.0 * ease) as u8),
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(460.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 14.0;
+                                let (br, _) =
+                                    ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+                                ui.painter().circle_filled(
+                                    br.center(),
+                                    22.0,
+                                    Color32::from_rgba_unmultiplied(
+                                        badge_col.r(),
+                                        badge_col.g(),
+                                        badge_col.b(),
+                                        (38.0 * ease) as u8,
+                                    ),
+                                );
+                                ui.painter().circle_stroke(
+                                    br.center(),
+                                    22.0,
+                                    Stroke::new(
+                                        1.0_f32,
+                                        Color32::from_rgba_unmultiplied(
+                                            badge_col.r(),
+                                            badge_col.g(),
+                                            badge_col.b(),
+                                            (110.0 * ease) as u8,
+                                        ),
+                                    ),
+                                );
+                                paint_icon(ui.painter(), icon_name, br.center(), 20.0, badge_col);
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(eyebrow)
+                                            .font(display_font(12.0))
+                                            .color(badge_col),
+                                    );
+                                    ui.label(
+                                        RichText::new(&dlg.title)
+                                            .color(p.text_primary)
+                                            .strong()
+                                            .size(16.0),
+                                    );
+                                });
+                            });
+                            ui.add_space(12.0);
+                            egui::ScrollArea::vertical()
+                                .max_height(180.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&dlg.message)
+                                                .color(p.text_secondary)
+                                                .size(13.0),
+                                        )
+                                        .wrap()
+                                        .selectable(true),
+                                    );
+                                });
+                            ui.add_space(18.0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if render_primary_btn(ui, &p, tr(self.lang, "dlg.ok"), 104.0) {
+                                    close_alert = true;
+                                }
+                                if dlg.kind == AlertKind::Error {
+                                    let copy_lbl = tr(
+                                        self.lang,
+                                        if is_copied {
+                                            "dlg.copied"
+                                        } else {
+                                            "dlg.copy_error"
+                                        },
+                                    );
+                                    if render_icon_btn(
+                                        ui,
+                                        &p,
+                                        if is_copied { "check" } else { "clipboard" },
+                                        copy_lbl,
+                                        Vec2::new(118.0, 38.0),
+                                        true,
+                                    ) {
+                                        if let Ok(mut cb) = arboard::Clipboard::new() {
+                                            let _ = cb.set_text(dlg.message.clone());
+                                        }
+                                        mark_copied = true;
+                                    }
+                                }
+                            });
+                        });
+                });
+
+            if mark_copied {
+                if let Some(d) = &mut self.alert_dialog {
+                    d.copied_until = Some(Instant::now() + Duration::from_millis(1800));
+                }
+            }
+            if close_alert {
+                self.alert_dialog = None;
+            }
+        }
+
+        // Stackable Editorial Toast Queue (matching ui/components/toast.py)
+        let dt = ctx.input(|i| i.unstable_dt).min(0.1);
+        let mut remove_indices = Vec::new();
+        for (idx, toast) in self.toasts.iter_mut().enumerate() {
+            toast.ttl -= dt;
+            if toast.ttl <= 0.0 {
+                remove_indices.push(idx);
+            }
+        }
+        for idx in remove_indices.into_iter().rev() {
+            self.toasts.remove(idx);
+        }
+
+        if !self.toasts.is_empty() {
+            ctx.request_repaint();
+            let mut dismiss_idx: Option<usize> = None;
+            let mut bottom_offset = -20.0_f32;
+            for (idx, toast) in self.toasts.iter().enumerate().rev() {
+                let elapsed = (toast.max_ttl - toast.ttl).max(0.0);
+                let in_t = (elapsed / 0.20).clamp(0.0, 1.0);
+                let out_t = (toast.ttl / 0.16).clamp(0.0, 1.0);
+                let ease_in = theme::ease_out_cubic(in_t);
+                let ease_out = out_t * out_t * out_t;
+                let alpha = ease_in.min(ease_out);
+                let y_off = bottom_offset + (1.0 - ease_in) * 14.0;
+                let col = toast.color;
+                let title = toast.title.clone();
+                let msg = toast.message.clone();
+                let ic = toast.icon;
+
+                let area_resp = egui::Area::new(egui::Id::new(("toast_item", idx)))
+                    .order(egui::Order::Tooltip)
                     .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-20.0, y_off))
                     .show(ctx, |ui| {
                         let bg = Color32::from_rgba_unmultiplied(
@@ -767,28 +1054,143 @@ impl eframe::App for MmdApp {
                             (255.0 * alpha) as u8,
                         );
                         let br = Color32::from_rgba_unmultiplied(
-                            col.r(),
-                            col.g(),
-                            col.b(),
+                            p.border_strong.r(),
+                            p.border_strong.g(),
+                            p.border_strong.b(),
                             (255.0 * alpha) as u8,
                         );
-                        let tc = Color32::from_rgba_unmultiplied(
-                            p.text_primary.r(),
-                            p.text_primary.g(),
-                            p.text_primary.b(),
-                            (255.0 * alpha) as u8,
-                        );
-                        Frame::new()
+                        let fr = Frame::new()
                             .fill(bg)
-                            .stroke(Stroke::new(1.5_f32, br))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(egui::Margin::symmetric(14, 10))
+                            .stroke(Stroke::new(1.0_f32, br))
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(egui::Margin {
+                                left: 16,
+                                right: 10,
+                                top: 10,
+                                bottom: 10,
+                            })
+                            .shadow(egui::Shadow {
+                                offset: [0, 6],
+                                blur: 18,
+                                spread: 0,
+                                color: Color32::from_rgba_unmultiplied(
+                                    0,
+                                    0,
+                                    0,
+                                    (90.0 * alpha) as u8,
+                                ),
+                            })
                             .show(ui, |ui| {
-                                ui.label(RichText::new(text).color(tc).size(12.5));
+                                ui.set_width(304.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                    let (ir, _) = ui.allocate_exact_size(
+                                        Vec2::splat(26.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(
+                                        ir.center(),
+                                        13.0,
+                                        Color32::from_rgba_unmultiplied(
+                                            col.r(),
+                                            col.g(),
+                                            col.b(),
+                                            (42.0 * alpha) as u8,
+                                        ),
+                                    );
+                                    paint_icon(
+                                        ui.painter(),
+                                        ic,
+                                        ir.center(),
+                                        13.0,
+                                        Color32::from_rgba_unmultiplied(
+                                            col.r(),
+                                            col.g(),
+                                            col.b(),
+                                            (255.0 * alpha) as u8,
+                                        ),
+                                    );
+                                    ui.vertical(|ui| {
+                                        ui.set_max_width(226.0);
+                                        if !title.is_empty() {
+                                            ui.label(
+                                                RichText::new(&title)
+                                                    .color(Color32::from_rgba_unmultiplied(
+                                                        p.text_primary.r(),
+                                                        p.text_primary.g(),
+                                                        p.text_primary.b(),
+                                                        (255.0 * alpha) as u8,
+                                                    ))
+                                                    .strong()
+                                                    .size(12.5),
+                                            );
+                                        }
+                                        let tc = if title.is_empty() {
+                                            p.text_primary
+                                        } else {
+                                            p.text_secondary
+                                        };
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&msg)
+                                                    .color(Color32::from_rgba_unmultiplied(
+                                                        tc.r(),
+                                                        tc.g(),
+                                                        tc.b(),
+                                                        (255.0 * alpha) as u8,
+                                                    ))
+                                                    .size(12.2),
+                                            )
+                                            .wrap(),
+                                        );
+                                    });
+                                    ui.with_layout(
+                                        Layout::right_to_left(Align::Center),
+                                        |ui| {
+                                            let (cr, cresp) = ui.allocate_exact_size(
+                                                Vec2::splat(22.0),
+                                                egui::Sense::click(),
+                                            );
+                                            paint_icon(
+                                                ui.painter(),
+                                                "close",
+                                                cr.center(),
+                                                11.0,
+                                                Color32::from_rgba_unmultiplied(
+                                                    p.text_muted.r(),
+                                                    p.text_muted.g(),
+                                                    p.text_muted.b(),
+                                                    (255.0 * alpha) as u8,
+                                                ),
+                                            );
+                                            if cresp.clicked() {
+                                                dismiss_idx = Some(idx);
+                                            }
+                                        },
+                                    );
+                                });
                             });
+                        // Crisp 4px left colored accent bar
+                        let r = fr.response.rect;
+                        let stripe = egui::Rect::from_min_max(
+                            Pos2::new(r.min.x + 1.0, r.min.y + 8.0),
+                            Pos2::new(r.min.x + 5.0, r.max.y - 8.0),
+                        );
+                        ui.painter().rect_filled(
+                            stripe,
+                            CornerRadius::same(2),
+                            Color32::from_rgba_unmultiplied(
+                                col.r(),
+                                col.g(),
+                                col.b(),
+                                (255.0 * alpha) as u8,
+                            ),
+                        );
                     });
-            } else {
-                self.toast = None;
+                bottom_offset -= area_resp.response.rect.height() + 10.0;
+            }
+            if let Some(i) = dismiss_idx {
+                self.toasts.remove(i);
             }
         }
     }

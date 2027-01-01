@@ -1,11 +1,15 @@
-use crate::core::compressor::{build_spec_from_slider, estimate_output_size};
+use crate::core::compressor::{
+    build_spec_from_slider, calculate_target_size_bitrates, estimate_output_size,
+};
 use crate::core::i18n::tr;
-use crate::core::url_utils::format_bytes;
-use crate::ui::app::{media_exts, MmdApp};
+use crate::core::task_manager::TaskStatus;
+use crate::core::url_utils::{format_bytes, format_time};
+use crate::ui::app::{media_exts, AlertKind, MmdApp};
 use crate::ui::icons::paint_icon;
 use crate::ui::theme::Palette;
 use crate::ui::widgets::{
-    render_card, render_hero, render_icon_btn, render_primary_btn_with_icon, styled_checkbox,
+    render_badge_pill, render_card, render_danger_btn, render_hero, render_icon_btn,
+    render_primary_btn_with_icon, render_slim_progress_bar, render_toggle_btn, styled_checkbox,
     styled_dropdown, styled_slim_slider, styled_text_input,
 };
 use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Pos2, RichText, Stroke, Vec2};
@@ -54,6 +58,63 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 }
             });
         });
+
+        // 2x3 ffprobe 6-Metric Readout Grid (matching compressor_view.py)
+        if let Some(info) = &app.comp_info {
+            ui.add_space(10.0);
+            let cell_w = ((ui.available_width() - 20.0) / 3.0).max(110.0);
+            let res_txt = if info.has_video && info.width > 0 && info.height > 0 {
+                format!("{} × {}", info.width, info.height)
+            } else {
+                "—".to_string()
+            };
+            let fps_txt = if info.has_video && info.fps > 0.0 {
+                format!("{:.2} fps", info.fps)
+            } else {
+                "—".to_string()
+            };
+            let vbr_txt = if info.video_bit_rate > 0 {
+                format!("{} kbps", info.video_bit_rate / 1000)
+            } else {
+                "—".to_string()
+            };
+            let abr_txt = if info.audio_bit_rate > 0 {
+                format!("{} kbps", info.audio_bit_rate / 1000)
+            } else if info.has_audio {
+                format!("{} Hz", info.sample_rate)
+            } else {
+                "—".to_string()
+            };
+            let metrics = [
+                (tr(lang, "comp.m_size"), format_bytes(info.size_bytes)),
+                (tr(lang, "comp.m_dur"), format_time(info.duration)),
+                (tr(lang, "comp.m_res"), res_txt),
+                (tr(lang, "comp.m_fps"), fps_txt),
+                (tr(lang, "comp.m_vbr"), vbr_txt),
+                (tr(lang, "comp.m_abr"), abr_txt),
+            ];
+            for row in 0..2 {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    for col in 0..3 {
+                        let (lbl, val) = &metrics[row * 3 + col];
+                        Frame::new()
+                            .fill(p.bg_input)
+                            .stroke(Stroke::new(1.0_f32, p.border))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                ui.set_width((cell_w - 26.0).max(80.0));
+                                ui.label(RichText::new(*lbl).color(p.text_muted).size(10.8));
+                                ui.label(RichText::new(val).color(p.text_primary).strong().size(13.0));
+                            });
+                    }
+                });
+                if row == 0 {
+                    ui.add_space(6.0);
+                }
+            }
+        }
     });
 
     if pick_comp {
@@ -217,15 +278,7 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                     ("extreme", 80u32, "comp.preset_extreme"),
                 ] {
                     let is_sel = app.comp_preset.as_deref() == Some(id);
-                    let btn = egui::Button::new(
-                        RichText::new(tr(lang, key))
-                            .color(if is_sel { p.accent_title } else { p.text_primary })
-                            .size(11.5),
-                    )
-                    .fill(if is_sel { p.accent_soft } else { p.bg_input })
-                    .stroke(Stroke::new(if is_sel { 1.4_f32 } else { 1.0_f32 }, if is_sel { p.accent } else { p.border_strong }))
-                    .corner_radius(CornerRadius::same(16));
-                    if ui.add_sized([pw, 32.0], btn).clicked() {
+                    if render_toggle_btn(ui, p, None, tr(lang, key), is_sel, Vec2::new(pw, 34.0)) {
                         app.comp_slider_pct = pct;
                         app.comp_preset = Some(id.to_string());
                     }
@@ -240,6 +293,30 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                     app.comp_use_target_size,
                     egui::DragValue::new(&mut app.comp_target_mb).range(0.5..=10000.0).suffix(" MB"),
                 );
+                if app.comp_use_target_size {
+                    if let Some(info) = &app.comp_info {
+                        let (v_kbps, a_kbps) = calculate_target_size_bitrates(
+                            app.comp_target_mb,
+                            info.duration,
+                            info.has_video,
+                            info.has_audio,
+                            active_spec.audio_bitrate_kbps,
+                        );
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{}：{} ~{} kbps · {} {} kbps",
+                                tr(lang, "comp.target_calc"),
+                                tr(lang, "comp.m_vbr"),
+                                v_kbps,
+                                tr(lang, "comp.m_abr"),
+                                a_kbps
+                            ))
+                            .color(p.accent_title)
+                            .size(11.8),
+                        );
+                    }
+                }
             });
         } else {
             let orig_lbl = tr(lang, "opt.original");
@@ -344,7 +421,11 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
     ui.add_space(8.0);
     if render_primary_btn_with_icon(ui, p, Some("compress"), tr(lang, "comp.cta"), cw) {
         if app.comp_file.trim().is_empty() {
-            app.show_toast(tr(lang, "toast.need_file"), p.warning);
+            app.show_dialog(
+                AlertKind::Warning,
+                tr(lang, "dlg.input_needed"),
+                tr(lang, "toast.need_file"),
+            );
         } else {
             app.task_mgr.submit_compress(
                 PathBuf::from(app.comp_file.trim()),
@@ -354,6 +435,59 @@ pub fn render(app: &mut MmdApp, ui: &mut egui::Ui, p: &Palette, cw: f32) {
                 app.cfg.gpu_backend.clone(),
             );
             app.show_toast(tr(lang, "toast.comp_queued"), p.success);
+        }
+    }
+
+    // Inline Live Compression Progress Card
+    if let Some(active) = app
+        .task_mgr
+        .snapshot()
+        .into_iter()
+        .find(|t| t.kind == "壓縮檔案" && matches!(t.status, TaskStatus::Queued | TaskStatus::Running))
+    {
+        ui.add_space(10.0);
+        let mut cancel_id = None;
+        render_card(ui, p, cw, |ui| {
+            ui.horizontal(|ui| {
+                render_badge_pill(ui, p, tr(lang, "comp.running"), p.accent);
+                ui.label(
+                    RichText::new(&active.title)
+                        .color(p.text_primary)
+                        .strong()
+                        .size(13.0),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(format!("{:.0}%", active.progress))
+                            .color(p.accent_title)
+                            .strong()
+                            .size(13.0),
+                    );
+                });
+            });
+            ui.add_space(6.0);
+            let anim_p = ui.ctx().animate_value_with_time(
+                egui::Id::new(("comp_inline_p", active.id)),
+                active.progress / 100.0,
+                0.15,
+            );
+            render_slim_progress_bar(ui, p, anim_p, p.accent, 8.0);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&active.message)
+                        .color(p.text_secondary)
+                        .size(11.8),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if render_danger_btn(ui, p, "stop", tr(lang, "dl.cancel"), Vec2::new(82.0, 32.0)) {
+                        cancel_id = Some(active.id);
+                    }
+                });
+            });
+        });
+        if let Some(id) = cancel_id {
+            app.task_mgr.cancel_task(id);
         }
     }
 }
